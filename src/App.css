@@ -2,3 +2,7 @@
 
 .dialog button.selected{background:#e3e9ef}
 .literature-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;padding:16px;background:#f5f6f8;border-radius:8px}.literature-form label{display:flex;flex-direction:column;gap:4px}.literature-form input,.literature-form select{min-width:0;padding:6px}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e3e7eb;white-space:nowrap}th{color:#687380}
+.doc-reference{color:#365f86;background:#e7eff6;border-radius:4px;padding:1px 4px;cursor:pointer}.doc-reference.unavailable{color:#687380;background:#eee;cursor:default}
+.navigation-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#ffffff44;color:#365f86;cursor:wait}
+.graph{width:100%;height:min(65vh,620px);background:#f7f9fb;border:1px solid #e3e7eb;border-radius:8px;touch-action:none}.graph g[role=button]{cursor:pointer}.graph g[role=button]:focus-visible circle{stroke-width:4}
+.formula-block{padding:12px;background:#f7f9fb;border:1px solid #e3e7eb;border-radius:6px}.formula-block label{display:flex;gap:8px;align-items:center}.formula-block input{flex:1;min-width:0;padding:5px}.formula-block [role=alert]{color:#a12323;font-size:13px;overflow-wrap:anywhere}

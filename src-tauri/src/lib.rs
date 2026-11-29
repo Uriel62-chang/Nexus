@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use tauri::Manager;
-use std::{collections::HashSet, time::Duration};
+use std::{collections::{HashSet,BTreeSet}, time::Duration};
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     v.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))
@@ -21,9 +21,15 @@ fn write_doc(conn:&Connection, doc:&Value, insert:bool)->Result<(),String>{
     let sql=if insert {"INSERT INTO documents(id,data) VALUES (?1,?2)"} else {"UPDATE documents SET data=?2 WHERE id=?1"};
     if conn.execute(sql,params![id,data]).map_err(|e|e.to_string())? != 1 {return Err("文档不存在".into())} Ok(())
 }
+fn extract_references(value:&Value,ids:&mut BTreeSet<String>){match value{Value::Array(items)=>for item in items{extract_references(item,ids)},Value::Object(map)=>{if map.get("type").and_then(Value::as_str)==Some("docRef"){if let Some(id)=map.get("props").and_then(|p|p.get("targetId")).and_then(Value::as_str){ids.insert(id.to_owned());}}for v in map.values(){extract_references(v,ids)}},_=>{}}}
+fn references(body:&Value)->Vec<String>{let mut ids=BTreeSet::new();extract_references(body,&mut ids);ids.into_iter().collect()}
+fn validate_custom_nodes(value:&Value)->Result<(),String>{
+ let mut stack=vec![(value,0usize)];while let Some((node,depth))=stack.pop(){if depth>150{return Err("正文嵌套过深".into())}match node{Value::Array(items)=>for item in items{stack.push((item,depth+1))},Value::Object(map)=>{match map.get("type").and_then(Value::as_str){Some("docRef")=>{let props=map.get("props").ok_or("文档引用格式无效")?;uuid::Uuid::parse_str(str_field(props,"targetId")?).map_err(|e|e.to_string())?;str_field(props,"label")?;},Some("formula")=>{let props=map.get("props").ok_or("公式格式无效")?;str_field(props,"latex")?;},_=>{}}for v in map.values(){stack.push((v,depth+1))}},_=>{}}}Ok(())
+}
 fn validate_documents(docs:&[Value])->Result<(),String>{
     let mut ids=HashSet::new();
     for d in docs {let id=str_field(d,"id")?;uuid::Uuid::parse_str(id).map_err(|e|e.to_string())?;if !ids.insert(id.to_owned()) {return Err("文档 ID 重复".into())}if !d["title"].is_string()||!d["body"].is_array()||!d["text"].is_string()||!d["favorite"].is_boolean()||!d["revision"].is_u64(){return Err("文档字段无效".into())}}
+    for d in docs {validate_custom_nodes(&d["body"])?;for target in references(&d["body"]){if !ids.contains(&target){return Err("文档引用目标不存在".into())}}}
     for d in docs {let mut seen=HashSet::from([str_field(d,"id")?.to_owned()]);let mut parent=d["parentId"].as_str();while let Some(id)=parent{if !seen.insert(id.to_owned()){return Err("文档树存在循环".into())}let p=docs.iter().find(|x|x["id"]==id).ok_or("父文档不存在")?;parent=p["parentId"].as_str();}}
     Ok(())
 }
@@ -65,18 +71,29 @@ fn execute(conn:&mut Connection,operation:&str,payload:&Value)->Result<Value,Str
       "upsert_literature"=>{let item=&payload["item"];validate_literature(std::slice::from_ref(item),&all_docs(&tx)?)?;write_literature(&tx,item)?;Value::Null},
       "delete_literature"=>{tx.execute("DELETE FROM literature WHERE id=?1",[str_field(&payload,"id")?]).map_err(|e|e.to_string())?;Value::Null},
       "export_data"=>json!({"documents":all_docs(&tx)?,"literature":all_literature(&tx)?}),
-      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{write_doc(&tx,d,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key='current'",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}Value::Null},
+      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{let mut copy=d.clone();copy["links"]=json!(references(&copy["body"]));write_doc(&tx,&copy,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key='current'",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}Value::Null},
       "add"=>{write_doc(&tx,&payload["doc"],true)?;Value::Null},
       "update"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;let changes=payload["changes"].as_object().ok_or("无效变更")?;for key in ["title","favorite","updatedAt"] {if let Some(v)=changes.get(key){d[key]=v.clone()}}write_doc(&tx,&d,false)?;Value::Null},
-      "save"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if !d["deletedAt"].is_null(){return Err("文档已删除".into())}let revision=payload["revision"].as_u64().ok_or("无效版本")?;if d["revision"].as_u64()!=Some(revision){return Err("版本冲突".into())}if !payload["body"].is_array(){return Err("无效正文".into())}d["body"]=payload["body"].clone();d["text"]=json!(str_field(&payload,"text")?);d["revision"]=json!(revision+1);d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;d},
+      "save"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if !d["deletedAt"].is_null(){return Err("文档已删除".into())}let revision=payload["revision"].as_u64().ok_or("无效版本")?;if d["revision"].as_u64()!=Some(revision){return Err("版本冲突".into())}if !payload["body"].is_array(){return Err("无效正文".into())}validate_custom_nodes(&payload["body"])?;let links=references(&payload["body"]);for target in &links{if read_doc(&tx,target)?.is_none(){return Err("引用目标不存在".into())}}d["body"]=payload["body"].clone();d["links"]=json!(links);d["text"]=json!(str_field(&payload,"text")?);d["revision"]=json!(revision+1);d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;d},
       "move"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;let mut p=payload["parentId"].as_str().map(str::to_owned);let mut seen=HashSet::new();while let Some(ref x)=p{if x==id || !seen.insert(x.clone()){return Err("不能移动到自身或后代".into())}let parent=read_doc(&tx,x)?.ok_or("父文档不存在")?;if !parent["deletedAt"].is_null(){return Err("父文档已删除".into())}p=parent["parentId"].as_str().map(str::to_owned)}d["parentId"]=payload["parentId"].clone();d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;Value::Null},
       "trash"=>{let id=str_field(&payload,"id")?;let mut docs=all_docs(&tx)?;if !docs.iter().any(|d|d["id"]==id && d["deletedAt"].is_null()){return Err("文档不存在".into())}let mut ids=HashSet::from([id.to_owned()]);loop{let old=ids.len();for d in &docs{if d["deletedAt"].is_null() && d["parentId"].as_str().is_some_and(|p|ids.contains(p)){ids.insert(str_field(d,"id")?.to_owned());}}if old==ids.len(){break}}let batch=uuid::Uuid::new_v4().to_string();let now=timestamp();for d in &mut docs{if ids.contains(str_field(d,"id")?){d["deletedAt"]=json!(now);d["deletionBatch"]=json!(batch);write_doc(&tx,d,false)?}}Value::Null},
       "restore"=>{let id=str_field(&payload,"id")?;let root=read_doc(&tx,id)?.ok_or("文档不存在")?;let batch=str_field(&root,"deletionBatch")?.to_owned();let mut docs=all_docs(&tx)?;let parent_ok=root["parentId"].as_str().is_none_or(|p|docs.iter().any(|d|d["id"]==p && d["deletedAt"].is_null()));for d in &mut docs{if d["deletionBatch"]==batch {if d["id"]==id && !parent_ok {d["parentId"]=Value::Null}d["deletedAt"]=Value::Null;d["deletionBatch"]=Value::Null;write_doc(&tx,d,false)?}}Value::Null},
       _=>return Err("未知操作".into())
     };tx.commit().map_err(|e|e.to_string())?;Ok(result)
 }
+struct InstanceGuard(windows_sys::Win32::Foundation::HANDLE);
+impl Drop for InstanceGuard{fn drop(&mut self){unsafe{windows_sys::Win32::Foundation::CloseHandle(self.0);}}}
+fn acquire_instance(name:&str)->Result<Option<InstanceGuard>,String>{
+ use windows_sys::Win32::{Foundation::{GetLastError,CloseHandle,ERROR_ALREADY_EXISTS},System::Threading::CreateMutexW};
+ let name:Vec<u16>=name.encode_utf16().chain(std::iter::once(0)).collect();
+ let handle=unsafe{CreateMutexW(std::ptr::null(),0,name.as_ptr())};if handle.is_null(){return Err(std::io::Error::last_os_error().to_string())}
+ if unsafe{GetLastError()}==ERROR_ALREADY_EXISTS{unsafe{CloseHandle(handle)};return Ok(None)}Ok(Some(InstanceGuard(handle)))
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run(){tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export]).run(tauri::generate_context!()).expect("error running Nexus");}
+pub fn run(){
+ let _instance=match acquire_instance("Local\\Nexus.App.Workspace.v1"){Ok(Some(g))=>g,Ok(None)=>{let title:Vec<u16>="Nexus".encode_utf16().chain(std::iter::once(0)).collect();let msg:Vec<u16>="Nexus 已经在运行。".encode_utf16().chain(std::iter::once(0)).collect();unsafe{windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0)};return},Err(e)=>{eprintln!("无法创建单实例锁：{e}");return}};
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export]).run(tauri::generate_context!()).expect("error running Nexus");
+}
 
 #[tauri::command]
 fn save_export(name:String,content:String)->Result<bool,String>{
@@ -100,5 +117,11 @@ mod tests {
  #[test] fn version_conflict_preserves_newer_content(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"new"})).unwrap();assert!(execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"old"})).is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"new");}
  #[test] fn rejects_cycles_and_restores_only_same_batch(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();let d=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,Some(&a)),doc(&d,Some(&b))]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}assert!(execute(&mut c,"move",&json!({"id":a,"parentId":d})).is_err());execute(&mut c,"trash",&json!({"id":d})).unwrap();execute(&mut c,"trash",&json!({"id":a})).unwrap();execute(&mut c,"restore",&json!({"id":a})).unwrap();assert!(read_doc(&c,&b).unwrap().unwrap()["deletedAt"].is_null());assert!(!read_doc(&c,&d).unwrap().unwrap()["deletedAt"].is_null());}
  #[test] fn literature_backup_rejects_bad_reference_without_replacing_data(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();let paper=uuid::Uuid::new_v4().to_string();let d=doc(&id,None);execute(&mut c,"add",&json!({"doc":d})).unwrap();let item=json!({"id":paper,"title":"论文","authors":"作者","year":2024,"status":"未读","kind":"论文","noteId":id,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"});execute(&mut c,"upsert_literature",&json!({"item":item})).unwrap();let before=execute(&mut c,"export_data",&json!({})).unwrap();let mut bad=item.clone();bad["noteId"]=json!(uuid::Uuid::new_v4().to_string());assert!(execute(&mut c,"replace_documents",&json!({"documents":[d],"literature":[bad]})).is_err());assert_eq!(execute(&mut c,"export_data",&json!({})).unwrap(),before);}
+
+ #[test] fn save_extracts_and_removes_reference_edges(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,None)]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}let link=json!({"type":"docRef","props":{"targetId":b,"label":"B"}});let body=json!([{"type":"paragraph","content":[link,link]}]);let saved=execute(&mut c,"save",&json!({"id":a,"revision":0,"body":body,"text":"B"})).unwrap();assert_eq!(saved["links"],json!([b]));let saved=execute(&mut c,"save",&json!({"id":a,"revision":1,"body":[],"text":""})).unwrap();assert_eq!(saved["links"],json!([]));}
+
+ #[test] fn malformed_reference_cannot_replace_content(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&a,None)})).unwrap();let body=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":"bad","label":"x"}}]}]);assert!(execute(&mut c,"save",&json!({"id":a,"revision":0,"body":body,"text":"x"})).is_err());assert_eq!(read_doc(&c,&a).unwrap().unwrap()["revision"],0);}
+
+ #[test] fn single_instance_lock_excludes_a_second_writer(){let name=format!("Local\\Nexus.Test.{}",uuid::Uuid::new_v4());let guard=acquire_instance(&name).unwrap().unwrap();assert!(acquire_instance(&name).unwrap().is_none());drop(guard);assert!(acquire_instance(&name).unwrap().is_some());}
 
 }
