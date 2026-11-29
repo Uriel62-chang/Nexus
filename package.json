@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test:e2e": "playwright test",
-    "test": "vitest run tests/storage.test.ts"
+    "test": "vitest run tests/storage.test.ts tests/backup.test.ts",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@blocknote/core": "^0.57.0",
@@ -18,7 +19,7 @@
     "@blocknote/react": "^0.57.0",
     "@mantine/core": "^9.8.3",
     "@mantine/hooks": "^9.8.3",
-    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/api": "2.12.5",
     "dexie": "^4.4.7",
     "lucide-react": "^1.84.0",
     "react": "^19.3.1",
@@ -26,7 +27,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "2.12.6",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

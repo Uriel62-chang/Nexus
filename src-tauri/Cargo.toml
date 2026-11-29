@@ -1,0 +1,19 @@
+[package]
+name = "nexus"
+version = "0.1.0"
+description = "Local knowledge workspace"
+authors = ["Nexus contributors"]
+edition = "2021"
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+
+windows-sys = { version = "0.61", features = ["Win32_UI_Controls_Dialogs", "Win32_Foundation"] }
