@@ -1,0 +1,18 @@
+import Dexie, { type EntityTable } from 'dexie'
+
+export interface Doc { id:string; parentId:string|null; title:string; body:unknown[]; text:string; order:number; favorite:boolean; createdAt:string; updatedAt:string; deletedAt:string|null; deletionBatch:string|null; revision:number }
+export interface Setting { key:string; value:string }
+export class NexusDB extends Dexie {
+  documents!:EntityTable<Doc,'id'>
+  settings!:EntityTable<Setting,'key'>
+  constructor(name='nexus-web') { super(name); this.version(1).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key'}) }
+}
+export const db = new NexusDB()
+const now=()=>new Date().toISOString()
+export function makeDoc(title:string,parentId:string|null=null):Doc { const time=now(); return {id:crypto.randomUUID(),parentId,title,body:[],text:'',order:Date.now(),favorite:false,createdAt:time,updatedAt:time,deletedAt:null,deletionBatch:null,revision:0} }
+export async function init() { await db.transaction('rw',db.documents,db.settings,async()=>{ if(await db.settings.get('initialized')) return; const welcome=makeDoc('欢迎使用 Nexus'); welcome.body=[{type:'paragraph',content:'使用 / 插入内容块，按 Ctrl+K 搜索。内容自动保存在此浏览器的 IndexedDB 中。请定期导出备份。'}]; welcome.text='使用 / 插入内容块，按 Ctrl+K 搜索。内容自动保存在此浏览器的 IndexedDB 中。请定期导出备份。'; const traffic=makeDoc('交通工程'); const research=makeDoc('科研工作'); const docs=[welcome,traffic,makeDoc('路网拓扑与最短路径',traffic.id),makeDoc('交通流理论',traffic.id),research,makeDoc('文献阅读笔记',research.id),makeDoc('实验记录模板',research.id),makeDoc('个人工作台')]; await db.documents.bulkAdd(docs); await db.settings.put({key:'initialized',value:'1'}) }) }
+export async function save(id:string, revision:number, body:unknown[], text:string) { return db.transaction('rw',db.documents,async()=>{ const d=await db.documents.get(id); if(!d || d.deletedAt) throw new Error('文档不存在或已删除'); if(d.revision!==revision) throw new Error('版本冲突，请重新打开文档'); const updated={...d,body,text,revision:revision+1,updatedAt:now()}; await db.documents.put(updated); return updated }) }
+export async function move(id:string,parentId:string|null) { await db.transaction('rw',db.documents,async()=>{ const all=await db.documents.toArray(); let p=parentId; while(p){if(p===id) throw new Error('不能移动到自身或后代'); p=all.find(x=>x.id===p)?.parentId ?? null} await db.documents.update(id,{parentId,updatedAt:now()}) }) }
+export async function trash(id:string) { await db.transaction('rw',db.documents,async()=>{const all=await db.documents.toArray(); const ids=new Set([id]); let changed=true; while(changed){changed=false; for(const d of all) if(!d.deletedAt && d.parentId && ids.has(d.parentId) && !ids.has(d.id)){ids.add(d.id); changed=true}} const batch=crypto.randomUUID(), time=now(); for(const key of ids) await db.documents.update(key,{deletedAt:time,deletionBatch:batch})}) }
+export async function restore(id:string) { await db.transaction('rw',db.documents,async()=>{const root=await db.documents.get(id); if(!root?.deletionBatch) return; const all=await db.documents.toArray(); const parent=all.find(d=>d.id===root.parentId); if(root.parentId && (!parent || parent.deletedAt)) await db.documents.update(id,{parentId:null}); for(const d of all.filter(x=>x.deletionBatch===root.deletionBatch)) await db.documents.update(d.id,{deletedAt:null,deletionBatch:null})}) }
+export function plainText(value:unknown):string { if(Array.isArray(value)) return value.map(plainText).filter(Boolean).join(' '); if(value && typeof value==='object'){const x=value as Record<string,unknown>; return [typeof x.text==='string'?x.text:'',plainText(x.content),plainText(x.children)].filter(Boolean).join(' ')} return '' }
