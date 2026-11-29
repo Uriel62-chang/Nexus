@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test:e2e": "playwright test",
-    "test": "vitest run tests/storage.test.ts tests/backup.test.ts",
+    "test": "vitest run tests/storage.test.ts tests/backup.test.ts tests/saveQueue.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

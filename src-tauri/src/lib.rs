@@ -18,7 +18,6 @@ fn all_docs(conn: &Connection) -> Result<Vec<Value>, String> {
 fn write_doc(conn:&Connection, doc:&Value, insert:bool)->Result<(),String>{
     let id=str_field(doc,"id")?; uuid::Uuid::parse_str(id).map_err(|e|e.to_string())?;
     let data=serde_json::to_string(doc).map_err(|e|e.to_string())?;
-    if data.len()>8*1024*1024 {return Err("文档过大".into())}
     let sql=if insert {"INSERT INTO documents(id,data) VALUES (?1,?2)"} else {"UPDATE documents SET data=?2 WHERE id=?1"};
     if conn.execute(sql,params![id,data]).map_err(|e|e.to_string())? != 1 {return Err("文档不存在".into())} Ok(())
 }
@@ -28,6 +27,19 @@ fn validate_documents(docs:&[Value])->Result<(),String>{
     for d in docs {let mut seen=HashSet::from([str_field(d,"id")?.to_owned()]);let mut parent=d["parentId"].as_str();while let Some(id)=parent{if !seen.insert(id.to_owned()){return Err("文档树存在循环".into())}let p=docs.iter().find(|x|x["id"]==id).ok_or("父文档不存在")?;parent=p["parentId"].as_str();}}
     Ok(())
 }
+fn validate_literature(items:&[Value],docs:&[Value])->Result<(),String>{
+    let mut ids=HashSet::new();
+    for item in items {
+      let id=str_field(item,"id")?;uuid::Uuid::parse_str(id).map_err(|e|e.to_string())?;if !ids.insert(id.to_owned()){return Err("文献 ID 重复".into())}
+      if str_field(item,"title")?.trim().is_empty(){return Err("文献标题为空".into())}str_field(item,"authors")?;
+      for key in ["createdAt","updatedAt"]{chrono::DateTime::parse_from_rfc3339(str_field(item,key)?).map_err(|e|e.to_string())?;}
+      if !item["year"].is_null() && !item["year"].as_u64().is_some_and(|y|y<=9999){return Err("文献年份无效".into())}
+      if !["未读","阅读中","已完成"].contains(&str_field(item,"status")?)||!["论文","报告","教材","其他"].contains(&str_field(item,"kind")?){return Err("文献状态或类型无效".into())}
+      if !item["noteId"].is_null(){let note=str_field(item,"noteId")?;if !docs.iter().any(|d|d["id"]==note){return Err("关联笔记不存在".into())}}
+    }Ok(())
+}
+fn all_literature(conn:&Connection)->Result<Vec<Value>,String>{let mut stmt=conn.prepare("SELECT data FROM literature").map_err(|e|e.to_string())?;let rows=stmt.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;rows.map(|r|serde_json::from_str(&r.map_err(|e|e.to_string())?).map_err(|e|e.to_string())).collect()}
+fn write_literature(conn:&Connection,item:&Value)->Result<(),String>{let id=str_field(item,"id")?;let data=serde_json::to_string(item).map_err(|e|e.to_string())?;conn.execute("INSERT INTO literature(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![id,data]).map_err(|e|e.to_string())?;Ok(())}
 fn timestamp()->String{chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)}
 fn db_path(app:&tauri::AppHandle)->Result<std::path::PathBuf,String>{let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;Ok(dir.join("nexus.sqlite3"))}
 #[tauri::command]
@@ -35,8 +47,8 @@ fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value
     let path=db_path(&app)?;if operation=="location" {return Ok(json!(path.to_string_lossy()))}
     let mut conn=Connection::open(path).map_err(|e|e.to_string())?;
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
-    let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>1{return Err("不支持的数据库版本".into())}
-    conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); PRAGMA user_version=1;").map_err(|e|e.to_string())?;
+    let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>2{return Err("不支持的数据库版本".into())}
+    conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS literature(id TEXT PRIMARY KEY,data TEXT NOT NULL); PRAGMA user_version=2;").map_err(|e|e.to_string())?;
     execute(&mut conn,&operation,&payload)
 }
 fn execute(conn:&mut Connection,operation:&str,payload:&Value)->Result<Value,String>{
@@ -48,7 +60,12 @@ fn execute(conn:&mut Connection,operation:&str,payload:&Value)->Result<Value,Str
       "set_setting"=>{tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![str_field(&payload,"key")?,str_field(&payload,"value")?]).map_err(|e|e.to_string())?;Value::Null},
       "delete_setting"=>{tx.execute("DELETE FROM settings WHERE key=?1",[str_field(&payload,"key")?]).map_err(|e|e.to_string())?;Value::Null},
       "init"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists {for d in payload["documents"].as_array().ok_or("缺少示例文档")? {write_doc(&tx,d,true)?} tx.execute("INSERT INTO settings VALUES('initialized','1')",[]).map_err(|e|e.to_string())?;}Value::Null},
-      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;validate_documents(docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;for d in docs{write_doc(&tx,d,true)?}tx.execute("DELETE FROM settings WHERE key='current'",[]).map_err(|e|e.to_string())?;tx.execute("INSERT INTO settings(key,value) VALUES('initialized','1') ON CONFLICT(key) DO UPDATE SET value='1'",[]).map_err(|e|e.to_string())?;Value::Null},
+      "init_literature"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='literature_initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists{let items=payload["items"].as_array().ok_or("无效文献")?;validate_literature(items,&all_docs(&tx)?)?;for item in items{write_literature(&tx,item)?}tx.execute("INSERT INTO settings VALUES('literature_initialized','1')",[]).map_err(|e|e.to_string())?;}Value::Null},
+      "list_literature"=>json!(all_literature(&tx)?),
+      "upsert_literature"=>{let item=&payload["item"];validate_literature(std::slice::from_ref(item),&all_docs(&tx)?)?;write_literature(&tx,item)?;Value::Null},
+      "delete_literature"=>{tx.execute("DELETE FROM literature WHERE id=?1",[str_field(&payload,"id")?]).map_err(|e|e.to_string())?;Value::Null},
+      "export_data"=>json!({"documents":all_docs(&tx)?,"literature":all_literature(&tx)?}),
+      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{write_doc(&tx,d,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key='current'",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}Value::Null},
       "add"=>{write_doc(&tx,&payload["doc"],true)?;Value::Null},
       "update"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;let changes=payload["changes"].as_object().ok_or("无效变更")?;for key in ["title","favorite","updatedAt"] {if let Some(v)=changes.get(key){d[key]=v.clone()}}write_doc(&tx,&d,false)?;Value::Null},
       "save"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if !d["deletedAt"].is_null(){return Err("文档已删除".into())}let revision=payload["revision"].as_u64().ok_or("无效版本")?;if d["revision"].as_u64()!=Some(revision){return Err("版本冲突".into())}if !payload["body"].is_array(){return Err("无效正文".into())}d["body"]=payload["body"].clone();d["text"]=json!(str_field(&payload,"text")?);d["revision"]=json!(revision+1);d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;d},
@@ -78,8 +95,10 @@ fn save_export(name:String,content:String)->Result<bool,String>{
 #[cfg(test)]
 mod tests {
  use super::*;
- fn db()->Connection{let c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);").unwrap();c}
+ fn db()->Connection{let c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL);").unwrap();c}
  fn doc(id:&str,parent:Option<&str>)->Value{json!({"id":id,"parentId":parent,"title":"A","body":[],"text":"","favorite":false,"deletedAt":null,"deletionBatch":null,"revision":0})}
  #[test] fn version_conflict_preserves_newer_content(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"new"})).unwrap();assert!(execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"old"})).is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"new");}
  #[test] fn rejects_cycles_and_restores_only_same_batch(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();let d=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,Some(&a)),doc(&d,Some(&b))]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}assert!(execute(&mut c,"move",&json!({"id":a,"parentId":d})).is_err());execute(&mut c,"trash",&json!({"id":d})).unwrap();execute(&mut c,"trash",&json!({"id":a})).unwrap();execute(&mut c,"restore",&json!({"id":a})).unwrap();assert!(read_doc(&c,&b).unwrap().unwrap()["deletedAt"].is_null());assert!(!read_doc(&c,&d).unwrap().unwrap()["deletedAt"].is_null());}
+ #[test] fn literature_backup_rejects_bad_reference_without_replacing_data(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();let paper=uuid::Uuid::new_v4().to_string();let d=doc(&id,None);execute(&mut c,"add",&json!({"doc":d})).unwrap();let item=json!({"id":paper,"title":"论文","authors":"作者","year":2024,"status":"未读","kind":"论文","noteId":id,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"});execute(&mut c,"upsert_literature",&json!({"item":item})).unwrap();let before=execute(&mut c,"export_data",&json!({})).unwrap();let mut bad=item.clone();bad["noteId"]=json!(uuid::Uuid::new_v4().to_string());assert!(execute(&mut c,"replace_documents",&json!({"documents":[d],"literature":[bad]})).is_err());assert_eq!(execute(&mut c,"export_data",&json!({})).unwrap(),before);}
+
 }

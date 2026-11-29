@@ -1,11 +1,27 @@
+import { validLiterature, type Literature } from './literature'
 import { type Doc } from './db'
-export interface Backup { schemaVersion:1; documents:Doc[] }
+export interface Backup { schemaVersion:1; documents:Doc[]; literature:Literature[] }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const blockTypes=new Set(['paragraph','heading','bulletListItem','numberedListItem','checkListItem','quote','codeBlock','table','image','file','audio','video'])
+function validateBlocks(blocks:unknown[],depth=0):void {
+ if(depth>100)throw Error('正文嵌套过深')
+ for(const item of blocks){
+  if(!item||typeof item!=='object'||Array.isArray(item))throw Error('正文块格式无效')
+  const block=item as Record<string,unknown>
+  if(typeof block.type!=='string'||!blockTypes.has(block.type))throw Error('正文块类型无效')
+  if(block.id!==undefined&&(typeof block.id!=='string'||!block.id))throw Error('正文块 ID 无效')
+  if(block.props!==undefined&&(!block.props||typeof block.props!=='object'||Array.isArray(block.props)))throw Error('正文块属性无效')
+  if(block.content!==undefined&&typeof block.content!=='string'&&(!block.content||typeof block.content!=='object'))throw Error('正文内容无效')
+  if(block.children!==undefined){if(!Array.isArray(block.children))throw Error('正文子块无效');validateBlocks(block.children,depth+1)}
+ }
+}
 export function validateBackup(input:unknown):Backup {
  if(!input || typeof input!=='object')throw Error('备份格式无效')
  const b=input as Record<string,unknown>;if(b.schemaVersion!==1||!Array.isArray(b.documents))throw Error('不支持的备份版本或文档格式')
- const ids=new Set<string>();const docs=b.documents as Doc[]
- for(const d of docs){if(!d || typeof d!=='object'||typeof d.id!=='string'||!uuid.test(d.id)||ids.has(d.id))throw Error('文档 ID 无效或重复');ids.add(d.id);if(typeof d.title!=='string'||!Array.isArray(d.body)||typeof d.text!=='string'||typeof d.favorite!=='boolean'||!Number.isSafeInteger(d.revision)||d.revision<0||!Number.isFinite(d.order)||typeof d.createdAt!=='string'||typeof d.updatedAt!=='string'||!(d.parentId===null||typeof d.parentId==='string')||!(d.deletedAt===null||typeof d.deletedAt==='string')||!(d.deletionBatch===null||(typeof d.deletionBatch==='string'&&uuid.test(d.deletionBatch)))||(d.deletedAt===null)!==(d.deletionBatch===null))throw Error('文档字段无效')}
- for(const d of docs){const seen=new Set([d.id]);let p=d.parentId;while(p){if(!ids.has(p)||seen.has(p))throw Error('父子关系无效或存在循环');seen.add(p);p=docs.find(x=>x.id===p)?.parentId??null}}
- return {schemaVersion:1,documents:docs}
+ const docs=b.documents as Doc[],byId=new Map<string,Doc>()
+ for(const d of docs){if(!d || typeof d!=='object'||typeof d.id!=='string'||!uuid.test(d.id)||byId.has(d.id))throw Error('文档 ID 无效或重复');byId.set(d.id,d);if(typeof d.title!=='string'||!Array.isArray(d.body)||typeof d.text!=='string'||typeof d.favorite!=='boolean'||!Number.isSafeInteger(d.revision)||d.revision<0||!Number.isFinite(d.order)||typeof d.createdAt!=='string'||Number.isNaN(Date.parse(d.createdAt))||typeof d.updatedAt!=='string'||Number.isNaN(Date.parse(d.updatedAt))||!(d.parentId===null||typeof d.parentId==='string')||!(d.deletedAt===null||(typeof d.deletedAt==='string'&&!Number.isNaN(Date.parse(d.deletedAt))))||!(d.deletionBatch===null||(typeof d.deletionBatch==='string'&&uuid.test(d.deletionBatch)))||(d.deletedAt===null)!==(d.deletionBatch===null))throw Error('文档字段无效');validateBlocks(d.body)}
+ const visited=new Set<string>()
+ for(const d of docs){const path=new Set<string>();let node:Doc|undefined=d;while(node&&!visited.has(node.id)){if(path.has(node.id))throw Error('父子关系存在循环');path.add(node.id);if(node.parentId){node=byId.get(node.parentId);if(!node)throw Error('父文档不存在')}else node=undefined}for(const id of path)visited.add(id)}
+ const literature=b.literature===undefined?[]:b.literature;if(!Array.isArray(literature))throw Error('文献数据无效');const ids=new Set<string>(),documentIds=new Set(byId.keys());for(const item of literature){if(!validLiterature(item,documentIds)||ids.has(item.id))throw Error('文献字段或关联无效');ids.add(item.id)}
+ return {schemaVersion:1,documents:docs,literature}
 }

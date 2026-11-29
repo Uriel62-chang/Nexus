@@ -1,3 +1,4 @@
+import { seedLiterature, type Literature } from './literature'
 import Dexie, { type EntityTable } from 'dexie'
 
 export interface Doc { id:string; parentId:string|null; title:string; body:unknown[]; text:string; order:number; favorite:boolean; createdAt:string; updatedAt:string; deletedAt:string|null; deletionBatch:string|null; revision:number }
@@ -5,7 +6,8 @@ export interface Setting { key:string; value:string }
 export class NexusDB extends Dexie {
   documents!:EntityTable<Doc,'id'>
   settings!:EntityTable<Setting,'key'>
-  constructor(name='nexus-web') { super(name); this.version(1).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key'}); this.version(2).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key'}).upgrade(tx=>tx.table<Doc>('documents').toCollection().modify(d=>{d.text=plainText(d.body)})) }
+  literature!:EntityTable<Literature,'id'>
+  constructor(name='nexus-web') { super(name); this.version(1).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key'}); this.version(2).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key'}).upgrade(tx=>tx.table<Doc>('documents').toCollection().modify(d=>{d.text=plainText(d.body)})); this.version(3).stores({documents:'id,parentId,updatedAt,deletedAt',settings:'key',literature:'id,year,status,noteId'}) }
 }
 export const db = new NexusDB()
 const now=()=>new Date().toISOString()
@@ -19,7 +21,7 @@ export function seedDocuments():Doc[] {
  experiment.body=[{type:'heading',props:{level:2},content:'实验记录'},{type:'paragraph',content:'实验目的：'},{type:'paragraph',content:'输入数据与参数：'},{type:'paragraph',content:'结果：'},{type:'paragraph',content:'复现步骤：'}]
  const docs=[welcome,traffic,road,flow,research,reading,experiment,personal];for(const d of docs)d.text=plainText(d.body);return docs
 }
-export async function init() { await db.transaction('rw',db.documents,db.settings,async()=>{ if(await db.settings.get('initialized')) return; await db.documents.bulkAdd(seedDocuments()); await db.settings.put({key:'initialized',value:'1'}) }) }
+export async function init() { await db.transaction('rw',db.documents,db.settings,db.literature,async()=>{ if(!await db.settings.get('initialized')){await db.documents.bulkAdd(seedDocuments());await db.settings.put({key:'initialized',value:'1'})}if(!await db.settings.get('literature_initialized')){const docs=await db.documents.toArray();const note=docs.find(d=>d.title==='文献阅读笔记')?.id??null;await db.literature.bulkAdd(seedLiterature(note));await db.settings.put({key:'literature_initialized',value:'1'})} }) }
 export async function save(id:string, revision:number, body:unknown[], text:string) { return db.transaction('rw',db.documents,async()=>{ const d=await db.documents.get(id); if(!d || d.deletedAt) throw new Error('文档不存在或已删除'); if(d.revision!==revision) throw new Error('版本冲突，请重新打开文档'); const updated={...d,body,text,revision:revision+1,updatedAt:now()}; await db.documents.put(updated); return updated }) }
 export async function move(id:string,parentId:string|null) { await db.transaction('rw',db.documents,async()=>{ const all=await db.documents.toArray(); const doc=all.find(x=>x.id===id); if(!doc || doc.deletedAt) throw new Error('文档不存在或已删除'); let p=parentId; const seen=new Set<string>(); while(p){if(p===id || seen.has(p)) throw new Error('不能移动到自身或后代'); seen.add(p); const parent=all.find(x=>x.id===p); if(!parent || parent.deletedAt) throw new Error('父文档不存在或已删除'); p=parent.parentId} await db.documents.update(id,{parentId,updatedAt:now()}) }) }
 export async function trash(id:string) { await db.transaction('rw',db.documents,async()=>{const all=await db.documents.toArray(); const ids=new Set([id]); let changed=true; while(changed){changed=false; for(const d of all) if(!d.deletedAt && d.parentId && ids.has(d.parentId) && !ids.has(d.id)){ids.add(d.id); changed=true}} const batch=crypto.randomUUID(), time=now(); for(const key of ids) await db.documents.update(key,{deletedAt:time,deletionBatch:batch})}) }

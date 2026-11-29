@@ -1,10 +1,11 @@
+import { seedLiterature, validLiterature, type Literature } from './literature'
 import { isTauri, invoke } from '@tauri-apps/api/core'
 import { db, init as webInit, save as webSave, move as webMove, trash as webTrash, restore as webRestore, seedDocuments, type Doc } from './db'
 const native=isTauri()
 const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('repository',{operation,payload})
 export const desktop=native
 export const location=()=>native?call<string>('location'):Promise.resolve('当前浏览器的 IndexedDB')
-export async function init(){if(!native)return webInit();await call('init',{documents:seedDocuments()})}
+export async function init(){if(!native)return webInit();await call('init',{documents:seedDocuments()});const docs=await call<Doc[]>('list');await call('init_literature',{items:seedLiterature(docs.find(d=>d.title==='文献阅读笔记')?.id??null)})}
 export const listDocuments=():Promise<Doc[]>=>native?call('list'):db.documents.toArray()
 export const getDocument=(id:string):Promise<Doc|undefined>=>native?call<Doc|null>('get',{id}).then(x=>x??undefined):db.documents.get(id)
 export const addDocument=async(d:Doc)=>{if(native)await call('add',{doc:d});else await db.documents.add(d)}
@@ -17,4 +18,8 @@ export const move=(id:string,parentId:string|null):Promise<void>=>native?call('m
 export const trash=(id:string):Promise<void>=>native?call('trash',{id}):webTrash(id)
 export const restore=(id:string):Promise<void>=>native?call('restore',{id}):webRestore(id)
 
-export async function replaceDocuments(documents:Doc[]){if(native){await call('replace_documents',{documents});return}await db.transaction('rw',db.documents,db.settings,async()=>{await db.documents.clear();await db.documents.bulkAdd(documents);await db.settings.delete('current');await db.settings.put({key:'initialized',value:'1'})})}
+export const listLiterature=():Promise<Literature[]>=>native?call('list_literature'):db.literature.toArray()
+export async function upsertLiterature(item:Literature){const ids=new Set((await listDocuments()).map(d=>d.id));if(!validLiterature(item,ids))throw Error('文献字段无效');if(native)await call('upsert_literature',{item});else await db.literature.put(item)}
+export async function deleteLiterature(id:string){if(native)await call('delete_literature',{id});else await db.literature.delete(id)}
+export async function exportData():Promise<{documents:Doc[];literature:Literature[]}>{if(native)return call('export_data');return db.transaction('r',db.documents,db.literature,async()=>({documents:await db.documents.toArray(),literature:await db.literature.toArray()}))}
+export async function replaceDocuments(documents:Doc[],literature:Literature[]){if(native){await call('replace_documents',{documents,literature});return}await db.transaction('rw',db.documents,db.settings,db.literature,async()=>{await db.documents.clear();await db.documents.bulkAdd(documents);await db.literature.clear();await db.literature.bulkAdd(literature);await db.settings.delete('current');await db.settings.bulkPut([{key:'initialized',value:'1'},{key:'literature_initialized',value:'1'}])})}
