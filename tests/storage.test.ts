@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
+import { newLiterature } from '../src/data/literature'
+import { validateBackup } from '../src/data/backup'
 import { extractReferences } from '../src/data/references'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { db, NexusDB, makeDoc, move, plainText, restore, save, seedDocuments, trash } from '../src/data/db'
-beforeEach(async()=>{await db.documents.clear();await db.settings.clear()})
+import { db, NexusDB, makeDoc, move, plainText, restore, save, seedDocuments, trash, purgeDocuments } from '../src/data/db'
+beforeEach(async()=>{await db.documents.clear();await db.settings.clear();await db.literature.clear()})
 describe('document storage',()=>{
  it('rejects stale saves without overwriting the committed body',async()=>{const d=makeDoc('A');await db.documents.add(d);await save(d.id,0,[{content:[{text:'新内容'}]}],'新内容');await expect(save(d.id,0,[],'旧内容')).rejects.toThrow('版本冲突');expect((await db.documents.get(d.id))?.text).toBe('新内容')})
  it('rejects cycles and restores only the current deletion batch',async()=>{const a=makeDoc('A'),b=makeDoc('B',a.id),c=makeDoc('C',b.id);await db.documents.bulkAdd([a,b,c]);await expect(move(a.id,c.id)).rejects.toThrow();await trash(c.id);await trash(a.id);await restore(a.id);expect((await db.documents.get(a.id))?.deletedAt).toBeNull();expect((await db.documents.get(b.id))?.deletedAt).toBeNull();expect((await db.documents.get(c.id))?.deletedAt).not.toBeNull()})
@@ -13,4 +15,6 @@ describe('document storage',()=>{
  it('rejects missing or trashed parents',async()=>{const a=makeDoc('A'),b=makeDoc('B');await db.documents.bulkAdd([a,b]);await expect(move(a.id,crypto.randomUUID())).rejects.toThrow();await trash(b.id);await expect(move(a.id,b.id)).rejects.toThrow();expect((await db.documents.get(a.id))?.parentId).toBeNull()})
  it('indexes text in seed blocks',()=>{expect(seedDocuments().find(d=>d.title==='路网拓扑与最短路径')?.text).toContain('Dijkstra')})
  it('extracts text recursively without indexing unrelated properties',()=>{expect(plainText([{content:[{text:'路网'}],children:[{content:[{text:'ABC'}]}],props:{url:'secret'}}])).toBe('路网 ABC')})
+ it('purges selected batches atomically, preserves separate descendants, and rejects references',async()=>{const a=makeDoc('父'),b=makeDoc('子',a.id),c=makeDoc('另批',b.id),source=makeDoc('引用');await db.documents.bulkAdd([a,b,c,source]);await trash(c.id);await trash(a.id);const ref=[{type:'paragraph',content:[{type:'docRef',props:{targetId:b.id,label:'子'}}]}];await save(source.id,0,ref,'子');await expect(purgeDocuments([a.id])).rejects.toThrow('仍引用');expect(await db.documents.get(a.id)).toBeDefined();await save(source.id,1,[{type:'paragraph',content:'已移除'}],'已移除');const item={...newLiterature(),title:'文献',noteId:a.id};await db.literature.add(item);await expect(purgeDocuments([a.id])).rejects.toThrow('仍关联');await db.literature.clear();await expect(purgeDocuments([a.id,source.id])).rejects.toThrow('只能');expect(await db.documents.get(a.id)).toBeDefined();await purgeDocuments([a.id]);expect(await db.documents.get(a.id)).toBeUndefined();expect(await db.documents.get(b.id)).toBeUndefined();expect((await db.documents.get(c.id))?.parentId).toBeNull();const remaining=await db.documents.toArray();expect(()=>validateBackup({schemaVersion:1,documents:remaining,literature:[]})).not.toThrow();await restore(c.id);expect((await db.documents.get(c.id))?.deletedAt).toBeNull()})
+
 })

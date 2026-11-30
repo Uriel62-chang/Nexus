@@ -56,3 +56,5 @@ npx playwright test tests/screenshots.spec.ts
 ```
 
 性能测试使用 Playwright 独立浏览器上下文和测试数据库，不会修改日常工作区。`screenshots/` 中是 Web 预览运行截图，不是桌面窗口截图。生产构建有大 JavaScript 分块警告。第三方依赖及许可原文见 [THIRD_PARTY_NOTICES.md](public/THIRD_PARTY_NOTICES.md)。
+
+回收站支持搜索、恢复和多选彻底删除。彻底删除不可撤销，并会删除同次移入回收站的子文档；如果其他保留文档仍有引用或文献仍关联待删除文档，需先移除引用或解除关联。不同批次移入回收站的子文档会保留，父文档彻底删除后其位置调整为顶层。

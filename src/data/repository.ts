@@ -1,6 +1,6 @@
 import { seedLiterature, validLiterature, type Literature } from './literature'
 import { isTauri, invoke } from '@tauri-apps/api/core'
-import { db, init as webInit, save as webSave, move as webMove, trash as webTrash, restore as webRestore, seedDocuments, type Doc } from './db'
+import { db, init as webInit, save as webSave, move as webMove, trash as webTrash, restore as webRestore, purgeDocuments as webPurge, seedDocuments, type Doc } from './db'
 const native=isTauri()
 const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('repository',{operation,payload})
 export const desktop=native
@@ -17,6 +17,7 @@ export const save=(id:string,revision:number,body:unknown[],text:string):Promise
 export const move=(id:string,parentId:string|null):Promise<void>=>native?call('move',{id,parentId}):webMove(id,parentId)
 export const trash=(id:string):Promise<void>=>native?call('trash',{id}):webTrash(id)
 export const restore=(id:string):Promise<void>=>native?call('restore',{id}):webRestore(id)
+export const purgeDocuments=(ids:string[]):Promise<void>=>native?call('purge_documents',{ids}):webPurge(ids)
 
 export const listLiterature=():Promise<Literature[]>=>native?call('list_literature'):db.literature.toArray()
 export async function upsertLiterature(item:Literature){const ids=new Set((await listDocuments()).map(d=>d.id));if(!validLiterature(item,ids))throw Error('文献字段无效');if(native)await call('upsert_literature',{item});else await db.literature.put(item)}
