@@ -13,3 +13,4 @@
 .inline-math{display:inline}.inline-math-display{display:inline;border:0;background:transparent;color:inherit;padding:0 2px;font:inherit;cursor:pointer}.inline-math-display:hover,.inline-math-display:focus-visible{background:#eaf1f8;border-radius:3px}.inline-math input{width:10em;max-width:100%;padding:1px 4px;font:inherit;border:1px solid #b6c8db;border-radius:3px}
 .formula-popover{position:fixed;z-index:1100;box-sizing:border-box;max-height:calc(100vh - 16px);overflow:auto;box-shadow:none}
 .bn-block-content[data-content-type="formula"]>.formula-block{flex:1}
+@media (forced-colors:none){.bn-editor::selection,.bn-editor *::selection{background:rgba(90,130,180,.26)}}
