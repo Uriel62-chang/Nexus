@@ -18,7 +18,7 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 | F06 导出与设置 | Web Markdown 实际文件和 JSON 完整正文/元数据有测试；桌面系统保存对话框已实现但未手测。Markdown 对高级块可能有损。 |
 | F07 双向链接 | `[[` 插入稳定 ID 引用；正文和去重出边同事务保存。Web 测试重命名、反链、删除、恢复和最后引用移除；桌面窗口待验证。 |
 | F08 关系图 | 由真实活跃文档与引用绘制 SVG，支持节点跳转、缩放、平移与自引用；Web 测试边随正文变化。大规模图谱布局未测。 |
-| F09 数学公式 | `/公式` 插入本地 KaTeX 块，点击占位框输入并实时预览，完成后显示公式并可再次点击编辑；普通段落输入完整有效的 `$$...$$`，或在普通段落粘贴含独立公式的 Markdown 可自动转换，源码保存在正文。Web 测试了输入、粘贴、撤销重做、无效内容、代码块和重启。 |
+| F09 数学公式 | `/公式` 插入本地 KaTeX 块，点击占位框输入并实时预览，完成后显示公式并可再次点击编辑；普通段落输入完整有效的 `$$...$$`，或在普通段落粘贴含独立公式的 Markdown 可自动转换，源码保存在正文。支持行内 `$...$` 输入和粘贴，点击可编辑；Web 测试了输入、粘贴、撤销重做、无效内容、代码块、导出和重启。 |
 | F10 文献库 | Web 测试增删改、状态筛选、年份排序、重启和备份；SQLite 的记录及事务回滚有原生测试。桌面窗口待验证。 |
 | F11 备份恢复 | 版本、ID、父子循环、正文结构、引用和文献字段校验；事务替换并先备份。Web 自动测试中保存对话框使用受控模拟，实际浏览器保存对话框和桌面恢复待人工验证。 |
 | P2 | 标签、深色主题、目录拖拽、Markdown 导入及 Ctrl+N 未实现。 |
@@ -52,9 +52,9 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 
 - `npm ci`：最终锁文件重装成功，198 个包，审计 0 vulnerabilities。
 - `npm run typecheck`、`npm run lint`：退出 0。
-- `npm run test`：17 项通过；包括保存队列、迁移、文档树及备份校验。
-- `npm run test:e2e`：23 项通过；Chrome/Playwright 隔离上下文，详见 `tests/workspace.spec.ts`。
-- `cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`：6 项通过，覆盖 SQLite 冲突、批次、引用、备份回滚及单实例锁；构建目录设为 `src-tauri/target/verified-rebuild`。
+- `npm run test`：18 项通过；包括保存队列、迁移、文档树及备份校验。
+- `npm run test:e2e`：26 项通过；Chrome/Playwright 隔离上下文，详见 `tests/workspace.spec.ts`。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`：7 项通过，覆盖 SQLite 冲突、批次、引用、备份回滚及单实例锁；构建目录设为 `src-tauri/target/verified-rebuild`。
 - 公式转换回归前两次完整执行为 20/21：引用测试切换文档后未等待目标文档显示，误将新标题写入原文档；补充等待条件后重跑，结果见上。
 - `npm run build`：通过；Vite 报主包超过 500 kB 的分块警告。
 - `npm run tauri build -- --bundles msi`：在独立 `target/verified-rebuild` 构建退出 0，产出 Windows x64 MSI 和可执行文件，并在确认 Nexus 未运行后复制至 `target/final-build`。此前全目标打包在 NSIS 下载阶段超时，MSI 单目标后续成功。
@@ -73,7 +73,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最终 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,823,936 字节），SHA-256 `BC44751EE6835F5DFDD94AC7115182249D6F888798D2892B91A962703A7E1E5D`；未数字签名。可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`。
+最终 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `C08A91475DB64810F810E169B2421ED76488D8701AD4EC5B12B9685D5A84AB2C`；未数字签名。可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 

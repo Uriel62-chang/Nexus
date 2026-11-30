@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
 import { editorSchema } from './components/referenceSchema'
 import { displayMathInput, markDisplayMath, parseDisplayMath } from './components/displayMath'
+import { inlineMathInput, markInlineMath, restoreInlineMath } from './components/inlineMath'
 import { setReferenceEnvironment } from './components/referenceEnvironment'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
@@ -23,17 +24,18 @@ import './App.css'
 function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}:{doc:Doc;documents:Doc[];onSaved:(d:Doc)=>void;register:(flush:()=>Promise<boolean>)=>void;onError:(error:string)=>void;titleSaving:boolean;titleFailed:boolean}) {
   const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0)
   const uploads=useRef(new Set<Promise<string>>())
-  const editor=useCreateBlockNote({schema:editorSchema,dictionary:zh,extensions:[displayMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
+  const editor=useCreateBlockNote({schema:editorSchema,dictionary:zh,extensions:[displayMathInput,inlineMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
-    if(!view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content)){
+    if(!view.composing && selection.empty && block.type!=='codeBlock' && Array.isArray(block.content) && !selection.$from.marks().some(mark=>mark.type.spec.code)){
       const empty=block.content.length===0
-      if(latex && empty){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
+      if(latex && empty && block.type==='paragraph'){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
       if(text && (!latex || empty)){
         const marked=markDisplayMath(text)
-        if([...marked.formulas.values()].some(value=>value.latex)){
-          const parsed=editor.tryParseMarkdownToBlocks(marked.markdown)
+        const inline=markInlineMath(marked.markdown)
+        if([...marked.formulas.values()].some(value=>value.latex) || inline.formulas.size){
+          const parsed=editor.tryParseMarkdownToBlocks(inline.markdown)
           let found=0
           const blocks=parsed.map(item=>{
             if(item.type==='paragraph' && item.children.length===0 && Array.isArray(item.content) && item.content.length===1 && item.content[0].type==='text' && 'text' in item.content[0] && typeof item.content[0].text==='string'){
@@ -42,7 +44,8 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
             }
             return item
           })
-          if(found===marked.formulas.size){if(empty)editor.replaceBlocks([block],blocks);else editor.pasteHTML(editor.blocksToFullHTML(blocks),true);return true}
+          const restored=restoreInlineMath(blocks,inline.formulas)
+          if(found===marked.formulas.size && restored.found===inline.formulas.size){const result=restored.value as typeof blocks;if(empty && block.type==='paragraph')editor.replaceBlocks([block],result);else editor.pasteHTML(editor.blocksToFullHTML(result),true);return true}
         }
       }
     }

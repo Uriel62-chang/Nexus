@@ -7,7 +7,7 @@ const blockTypes=new Set(['paragraph','heading','bulletListItem','numberedListIt
 function validateInline(value:unknown):void {
  if(typeof value==='string')return
  if(!Array.isArray(value))throw Error('正文行内内容无效')
- for(const item of value){if(typeof item==='string')continue;if(!item||typeof item!=='object'||Array.isArray(item))throw Error('正文行内内容无效');const x=item as Record<string,unknown>;if(x.type==='text'){if(typeof x.text!=='string'||(x.styles!==undefined&&(!x.styles||typeof x.styles!=='object'||Array.isArray(x.styles))))throw Error('正文文字格式无效')}else if(x.type==='link'){if(typeof x.href!=='string')throw Error('链接格式无效');validateInline(x.content)}else if(x.type!=='docRef')throw Error('正文行内类型无效')}
+ for(const item of value){if(typeof item==='string')continue;if(!item||typeof item!=='object'||Array.isArray(item))throw Error('正文行内内容无效');const x=item as Record<string,unknown>;if(x.type==='text'){if(typeof x.text!=='string'||(x.styles!==undefined&&(!x.styles||typeof x.styles!=='object'||Array.isArray(x.styles))))throw Error('正文文字格式无效')}else if(x.type==='link'){if(typeof x.href!=='string')throw Error('链接格式无效');validateInline(x.content)}else if(x.type==='inlineMath'){if(!x.props||typeof x.props!=='object'||typeof (x.props as Record<string,unknown>).latex!=='string')throw Error('行内公式格式无效')}else if(x.type!=='docRef')throw Error('正文行内类型无效')}
 }
 function validateBlocks(blocks:unknown[],depth=0):void {
  if(depth>100)throw Error('正文嵌套过深')
