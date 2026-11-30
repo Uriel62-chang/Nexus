@@ -44,7 +44,7 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 | A13 | PASS（Web / 桌面） | Web 测试引用、重命名和反链跳转；用户确认桌面引用文字随目标重命名更新且反向链接显示，SQLite 正文及引用索引已核对。 |
 | A14 | PASS（Web / 桌面） | 重复引用单元测试去重；用户确认桌面移除最后引用后反链和图谱边消失，只读核对正文和 SQLite 引用索引均已移除目标。 |
 | A15 | PASS（Web / 桌面） | Web 测试图谱边随引用新增/删除而变化；用户确认桌面新增的测试文档和引用连线显示，节点可点击跳转。 |
-| A16 | BLOCKED（桌面修复待复测） | Web 测试有效和无效公式、重启及键盘编辑；用户确认桌面有效公式显示、错误提示及重启保留，但反馈错误公式打开后无法编辑。首次焦点及事件调整后用户反馈问题仍在；现将公式输入框移出编辑器 DOM，浏览器键盘测试通过，尚待用户在新桌面版复测。 |
+| A16 | PASS（Web / 桌面） | Web 测试有效和无效公式、重启及键盘编辑；用户确认桌面有效公式显示、错误提示和重启保留，并确认将输入框移出编辑器 DOM 后可再次编辑错误公式。 |
 | A17 | PASS（Web / 桌面） | Web 覆盖文献新增、状态更改、筛选、年份排序、重启和备份恢复；用户确认桌面新增、状态更改、筛选、排序、关联笔记及重启，SQLite 状态已核对。 |
 | A18 | PASS（桌面正常恢复及无效版本） | 用户通过 Windows 保存对话框导出 JSON，创建临时文档后恢复，确认临时文档消失；无效版本备份被拒绝，原有文档仍可打开。通过只读比较核验恢复前副本、正文和文献。Web 的取消与写入错误使用模拟文件保存器；桌面真实保存对话框的取消及写入失败尚未单独测试。 |
 
@@ -76,7 +76,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `E1454EEB0987BD91B4B1B5584F0F36694669299060B21FEC2D2459606E8B208B`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
+最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `A6D97AEF28A13E3D0EFE12EF68309C37C0A1B6CCA24ED4BCC29BDED84FB0DC64`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 
