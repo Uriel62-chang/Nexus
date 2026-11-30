@@ -7,6 +7,7 @@ import { BlockNoteView } from '@blocknote/mantine'
 import { editorSchema } from './referenceSchema'
 import { displayMathInput, markDisplayMath, parseDisplayMath } from './displayMath'
 import { inlineMathInput, markInlineMath, restoreInlineMath } from './inlineMath'
+import { installFormattingSelectionGuard } from './formattingSelection'
 import { localImageData } from '../data/images'
 import { SaveQueue, type SaveState } from '../data/saveQueue'
 import { type Doc } from '../data/db'
@@ -43,6 +44,7 @@ export function Editor({doc,documents,onSaved,register,onError,titleSaving,title
     }
     return text?.startsWith('$$') ? defaultPasteHandler({plainTextAsMarkdown:false}) : defaultPasteHandler()
   },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(e instanceof Error?e.message:String(e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
+  useEffect(()=>installFormattingSelectionGuard(editor),[editor])
   const [status,setStatus]=useState<SaveState>('已保存')
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))
   const flush=useCallback(async()=>{let waited=false;while(uploads.current.size){waited=true;await Promise.allSettled([...uploads.current])}if(waited)await new Promise<void>(resolve=>setTimeout(resolve,0));return queue.flush()},[queue])
