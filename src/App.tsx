@@ -1,4 +1,5 @@
 import { zh } from '@blocknote/core/locales'
+import { closeHistory } from 'prosemirror-history'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
@@ -28,10 +29,10 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
-    if(!view.composing && selection.empty && block.type!=='codeBlock' && Array.isArray(block.content) && !selection.$from.marks().some(mark=>mark.type.spec.code)){
-      const empty=block.content.length===0
+    if(!view.composing && block.type!=='codeBlock' && !selection.$to.parent.type.spec.code && Array.isArray(block.content) && !selection.$from.marks().some(mark=>mark.type.spec.code)){
+      const empty=selection.empty && block.content.length===0
       if(latex && empty && block.type==='paragraph'){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
-      if(text && (!latex || empty)){
+      if(text && (!latex || empty || !selection.empty)){
         const marked=markDisplayMath(text)
         const inline=markInlineMath(marked.markdown)
         if([...marked.formulas.values()].some(value=>value.latex) || inline.formulas.size){
@@ -45,7 +46,7 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
             return item
           })
           const restored=restoreInlineMath(blocks,inline.formulas)
-          if(found===marked.formulas.size && restored.found===inline.formulas.size){const result=restored.value as typeof blocks;if(empty && block.type==='paragraph')editor.replaceBlocks([block],result);else editor.pasteHTML(editor.blocksToFullHTML(result),true);return true}
+          if(found===marked.formulas.size && restored.found===inline.formulas.size){view.dispatch(closeHistory(view.state.tr));const result=restored.value as typeof blocks;if(empty && block.type==='paragraph')editor.replaceBlocks([block],result);else editor.pasteHTML(editor.blocksToFullHTML(result),true);return true}
         }
       }
     }

@@ -228,3 +228,18 @@ test('inline formula is included in exported markdown and JSON backup',async({pa
  const event=page.waitForEvent('download');await page.getByRole('button',{name:'导出 Markdown（高级块可能有损）'}).click();const fs=await import('node:fs/promises');const markdown=await fs.readFile((await (await event).path())!,'utf8');expect(markdown).toContain('$q$')
  await page.getByRole('button',{name:'设置',exact:true}).click();const backupEvent=page.waitForEvent('download');await page.getByRole('button',{name:'导出 JSON 备份'}).click();const backup=JSON.parse(await fs.readFile((await (await backupEvent).path())!,'utf8'));expect(JSON.stringify(backup)).toContain('inlineMath');expect(JSON.stringify(backup)).toContain('"latex":"q"')
 })
+
+test('mixed traffic markdown converts display and inline formulas without blank separators',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click()
+ const text='## 4. 交通流基本模型\n交通流量、交通密度与平均速度之间的基本关系为：\n$$\nq = k \\cdot v\n$$\n其中：\n- $q$：交通流量（veh/h）\n- $k$：交通密度（veh/km）\n- $v$：车辆平均速度（km/h）'
+ await editor.evaluate((el,text)=>{const data=new DataTransfer();data.setData('text/plain',text);data.setData('text/html','<p>HTML clipboard</p>');el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))},text)
+ await expect(editor.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v');await expect(editor.getByRole('button',{name:'编辑行内公式'})).toHaveCount(3);await expect(editor).toContainText('交通流基本模型')
+})
+
+test('mixed formulas replace selected existing content on paste',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click();await page.keyboard.type('原内容');await page.keyboard.press('Control+a')
+ const text='正文\n\n$$\nq = k \\cdot v\n$$\n\n- $q$：流量\n- $k$：密度\n- $v$：速度'
+ await editor.evaluate((el,text)=>{const data=new DataTransfer();data.setData('text/plain',text);el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))},text)
+ await expect(editor.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v');await expect(editor.getByRole('button',{name:'编辑行内公式'})).toHaveCount(3);await expect(editor).not.toContainText('原内容')
+ await page.keyboard.press('Control+z');await expect(editor).toContainText('原内容')
+})
