@@ -6,3 +6,5 @@
 .navigation-overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#ffffff44;color:#365f86;cursor:wait}
 .graph{width:100%;height:min(65vh,620px);background:#f7f9fb;border:1px solid #e3e7eb;border-radius:8px;touch-action:none}.graph g[role=button]{cursor:pointer}.graph g[role=button]:focus-visible circle{stroke-width:4}
 .formula-block{padding:12px;background:#f7f9fb;border:1px solid #e3e7eb;border-radius:6px}.formula-block label{display:flex;gap:8px;align-items:center}.formula-block input{flex:1;min-width:0;padding:5px}.formula-block [role=alert]{color:#a12323;font-size:13px;overflow-wrap:anywhere}
+.shell{height:100vh;min-height:0;overflow:hidden}.sidebar{height:100vh;min-height:0}.tree{min-height:0}.shell main{height:100vh;overflow-y:auto}.shell .outline{height:100vh;overflow-y:auto}
+.tree-leaf{display:inline-block;text-align:center;width:28px;flex:none}

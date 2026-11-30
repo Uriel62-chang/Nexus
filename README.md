@@ -1,17 +1,42 @@
-# Nexus
+# Nexus Demo
 
-Nexus 是正在开发的本地优先知识工作空间 Demo。当前版本尚未完成规格中的全部功能，不能作为可靠的生产数据存储使用。
+Nexus 是一个本地优先的个人知识工作空间 Demo。它提供分层文档、BlockNote 编辑、搜索、收藏、回收站、文档引用与图谱、公式、文献库及备份恢复。请先阅读 [DEMO_REPORT.md](DEMO_REPORT.md)：桌面版的部分交互和异常场景仍需人工验收，本项目不应被视为已验证的生产级存储。
 
-## 环境与启动
+## 环境和启动
 
-已测试环境：Windows（构建 22631）、Node.js 24.11.0、npm 11.6.1、Rust/Cargo 1.100.1、Visual Studio 2022 C++ 工具和 WebView2。
+已测试：Windows 11 家庭中文版 10.0.22631、Node.js 24.11.0、npm 11.6.1、Rust/Cargo 1.100.1、Visual Studio 2022 C++ 工具和 WebView2 158.0.4370.45。其他平台尚未验证；当前原生保存对话框和单实例锁使用 Windows API。
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-浏览器打开 http://127.0.0.1:5173/ 。Web 数据位于当前浏览器、当前 origin 的 IndexedDB；清理站点数据会删除它。Tauri 使用独立的应用数据目录和 SQLite，不会自动共享 Web 数据。
+浏览器打开 http://127.0.0.1:5173/；端口固定且被占用时会报错。桌面开发和 Windows MSI 构建：
+
+```powershell
+npm run tauri dev
+npm run tauri build -- --bundles msi
+```
+
+若新装 Rust 的终端找不到 Cargo，重开终端或在当前 PowerShell 中运行：
+
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+```
+
+本次 MSI 和可执行文件的实际路径见 [实施报告](DEMO_REPORT.md)。安装包未签名；它是本机生成的测试产物。不要同时打开多个桌面实例，应用使用单实例锁防止同一会话重复写入。
+
+## 使用与数据
+
+- `/` 插入编辑块；`[[` 选择文档引用；Ctrl+K 搜索；右栏显示大纲和反向链接。关系图节点可点击，支持平移和缩放。
+- 文档变更自动保存，切换或关闭前等待待写入正文；保存失败时显示重试。浏览器强制关闭、崩溃或系统异常时，未提交的防抖窗口可能丢失；浏览器离开提示不能保证异步写入完成。
+- Web 模式保存在该浏览器及当前 origin 的 IndexedDB 中；清理站点数据会删除内容。桌面模式使用 Tauri 应用数据目录中的 SQLite；本机实际路径为 `%APPDATA%\app.nexus.local\nexus.sqlite3`，设置页面显示运行时实际路径。两者不会自动共享数据。
+- 数据默认不加密。请自行管理设备访问并定期导出备份；Demo 不承诺生产级零数据丢失。
+- 图片仅支持本地 PNG、JPEG、WebP、GIF，单张原文件最多 5 MiB，随正文以 data URL 保存。应用的资源策略阻止自动加载远程图片；图片较多会使数据库及备份增大。
+- 设置中导出 Nexus JSON；Markdown 单文档导出可能丢失高级块格式。JSON 恢复是全量覆盖：先校验并确认、保存当前备份，再事务替换。文件上限 50 MiB。浏览器恢复需要支持 File System Access 保存对话框；无法确认备份写入成功时会拒绝覆盖。两种模式可通过 JSON 迁移，兼容性仍建议先以副本验证。
+- 数据模型和功能范围见 [Nexus_Demo_Spec.md](Nexus_Demo_Spec.md)。标签、深色主题、目录拖拽、Markdown 导入等 P2 功能未实现。
+
+## 检查
 
 ```powershell
 npm run typecheck
@@ -19,10 +44,10 @@ npm run lint
 npm run test
 npx playwright install chromium
 npm run test:e2e
+npm run test:performance
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
-npm run tauri dev
-npm run tauri build
+npx playwright test tests/screenshots.spec.ts
 ```
 
-Rust 新安装后，可能需要重启终端，或将 `%USERPROFILE%\.cargo\bin` 加入当前终端 PATH。桌面功能和构建限制见 `DEMO_REPORT.md`。导入备份是覆盖操作；请保管导出的原始备份。Markdown 导出可能丢失高级块格式。
+性能测试使用 Playwright 独立浏览器上下文和测试数据库，不会修改日常工作区。`screenshots/` 中是 Web 预览运行截图，不是桌面窗口截图。生产构建有大 JavaScript 分块警告。第三方依赖及许可原文见 [THIRD_PARTY_NOTICES.md](public/THIRD_PARTY_NOTICES.md)。

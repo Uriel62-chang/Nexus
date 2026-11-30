@@ -1,7 +1,7 @@
 {
   "name": "nexus",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,9 +9,10 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test tests/workspace.spec.ts",
     "test": "vitest run tests/storage.test.ts tests/backup.test.ts tests/saveQueue.test.ts",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:performance": "playwright test tests/performance.spec.ts"
   },
   "dependencies": {
     "@blocknote/core": "^0.57.0",
