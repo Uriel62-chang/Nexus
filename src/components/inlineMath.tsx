@@ -1,3 +1,4 @@
+import { useTranslation } from '../i18n'
 import { createReactInlineContentSpec } from '@blocknote/react'
 import { createExtension } from '@blocknote/core'
 import { InputRule, inputRules } from '@handlewithcare/prosemirror-inputrules'
@@ -10,10 +11,11 @@ export function validInlineMath(latex:string):boolean {
 }
 export const inlineMath=createReactInlineContentSpec({type:'inlineMath',propSchema:{latex:{default:''}},content:'none'}, {
  render:function InlineMath({inlineContent,updateInlineContent}){
+  const t=useTranslation()
   const [editing,setEditing]=useState(false), latex=inlineContent.props.latex
   let html='',error=false
   try{html=katex.renderToString(latex,{displayMode:false,throwOnError:true,trust:false})}catch{error=true}
-  return <span className="inline-math" contentEditable={false}>{editing?<input aria-label="行内公式 LaTeX" autoFocus value={latex} onChange={e=>updateInlineContent({type:'inlineMath',props:{latex:e.target.value}})} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(!e.nativeEvent.isComposing&&(e.key==='Enter'||e.key==='Escape')){e.preventDefault();e.stopPropagation();setEditing(false)}}}/>:<button type="button" className="inline-math-display" aria-label="编辑行内公式" title="点击编辑公式" onClick={()=>setEditing(true)}>{error?<span className="formula-invalid">{`$${latex}$`}</span>:<span dangerouslySetInnerHTML={{__html:html}}/>}</button>}</span>
+  return <span className="inline-math" contentEditable={false}>{editing?<input aria-label={t('行内公式 LaTeX')} autoFocus value={latex} onChange={e=>updateInlineContent({type:'inlineMath',props:{latex:e.target.value}})} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(!e.nativeEvent.isComposing&&(e.key==='Enter'||e.key==='Escape')){e.preventDefault();e.stopPropagation();setEditing(false)}}}/>:<button type="button" className="inline-math-display" aria-label={t('编辑行内公式')} title={t('编辑行内公式')} onClick={()=>setEditing(true)}>{error?<span className="formula-invalid">{`$${latex}$`}</span>:<span dangerouslySetInnerHTML={{__html:html}}/>}</button>}</span>
  },
  toExternalHTML:({inlineContent})=><span>{`$${inlineContent.props.latex}$`}</span>
 })

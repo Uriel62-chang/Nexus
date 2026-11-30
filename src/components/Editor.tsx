@@ -1,4 +1,5 @@
-import { zh } from '@blocknote/core/locales'
+import { zh, en } from '@blocknote/core/locales'
+import { usePreferences, useTranslation, localizeError } from '../i18n'
 import { closeHistory } from 'prosemirror-history'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -19,9 +20,10 @@ function NexusFormattingToolbar(props:FormattingToolbarProps){
 }
 
 export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:{doc:Doc;documents:Doc[];onSaved:(d:Doc)=>void;register:(flush:()=>Promise<boolean>)=>void;titleSaving:boolean;titleFailed:boolean}) {
+  const {language,theme}=usePreferences(),t=useTranslation(),dictionary=language==='en'?en:zh
   const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0)
   const uploads=useRef(new Set<Promise<string>>())
-  const editor=useCreateBlockNote({schema:editorSchema,dictionary:zh,extensions:[displayMathInput,inlineMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
+  const editor=useCreateBlockNote({schema:editorSchema,dictionary,extensions:[displayMathInput,inlineMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
@@ -47,12 +49,12 @@ export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:
       }
     }
     return text?.startsWith('$$') ? defaultPasteHandler({plainTextAsMarkdown:false}) : defaultPasteHandler()
-  },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(e instanceof Error?e.message:String(e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
+  },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(localizeError(language,e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
   useEffect(()=>installFormattingSelectionGuard(editor),[editor])
   const [status,setStatus]=useState<SaveState>('已保存')
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))
   const flush=useCallback(async()=>{let waited=false;while(uploads.current.size){waited=true;await Promise.allSettled([...uploads.current])}if(waited)await new Promise<void>(resolve=>setTimeout(resolve,0));return queue.flush()},[queue])
   useEffect(()=>{register(flush); const before=(e:BeforeUnloadEvent)=>{if(queue.unsaved||uploads.current.size){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',before);return()=>{window.removeEventListener('beforeunload',before);queue.dispose()}},[flush,queue,register])
   function change(){queue.update(editor.document)}
-  return <>{uploadError&&<div className="error" role="alert">{uploadError} <button onClick={()=>setUploadError('')}>关闭</button></div>}<div className="save-status">{uploading?'上传中':titleSaving?'保存中':titleFailed?'保存失败':status} {status==='保存失败'&&<button onClick={()=>void flush()}>重试</button>}</div><BlockNoteView editor={editor} onChange={change} theme="light" slashMenu={false} formattingToolbar={false}><FormattingToolbarController formattingToolbar={NexusFormattingToolbar}/><SuggestionMenuController triggerCharacter="/" getItems={async query=>filterSuggestionItems([...getDefaultReactSlashMenuItems(editor).filter(item=>![zh.slash_menu.file.title,zh.slash_menu.audio.title,zh.slash_menu.video.title].includes(item.title)),{title:'公式',aliases:['公式','math','latex'],group:'插入',onItemClick:()=>insertOrUpdateBlockForSlashMenu(editor,{type:'formula'})}],query)}/><SuggestionMenuController triggerCharacter="[[" getItems={async query=>documents.filter(d=>!d.deletedAt && d.title.toLowerCase().includes(query.toLowerCase())).slice(0,20).map(d=>({title:d.title||'未命名',onItemClick:()=>editor.insertInlineContent([{type:'docRef',props:{targetId:d.id,label:d.title||'未命名'}},' '])}))}/></BlockNoteView></>
+  return <>{uploadError&&<div className="error" role="alert">{uploadError} <button onClick={()=>setUploadError('')}>{t('关闭')}</button></div>}<div className="save-status">{t(uploading?'上传中':titleSaving?'保存中':titleFailed?'保存失败':status)} {status==='保存失败'&&<button onClick={()=>void flush()}>{t('重试')}</button>}</div><BlockNoteView editor={editor} onChange={change} theme={theme} slashMenu={false} formattingToolbar={false}><FormattingToolbarController formattingToolbar={NexusFormattingToolbar}/><SuggestionMenuController triggerCharacter="/" getItems={async query=>filterSuggestionItems([...getDefaultReactSlashMenuItems(editor).filter(item=>![dictionary.slash_menu.file.title,dictionary.slash_menu.audio.title,dictionary.slash_menu.video.title].includes(item.title)),{title:t('公式'),aliases:['公式','math','formula','latex'],group:t('插入'),onItemClick:()=>insertOrUpdateBlockForSlashMenu(editor,{type:'formula'})}],query)}/><SuggestionMenuController triggerCharacter="[[" getItems={async query=>documents.filter(d=>!d.deletedAt && d.title.toLowerCase().includes(query.toLowerCase())).slice(0,20).map(d=>({title:d.title||t('未命名'),onItemClick:()=>editor.insertInlineContent([{type:'docRef',props:{targetId:d.id,label:d.title||t('未命名')}},' '])}))}/></BlockNoteView></>
 }
