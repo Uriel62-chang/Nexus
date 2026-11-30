@@ -50,12 +50,14 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 
 ## 执行的检查与真实结果
 
-- `npm ci`：最终锁文件重装成功，198 个包，审计 0 vulnerabilities。
+- 此前 `npm ci` 在当时的锁文件上重装成功；本次移除了未使用的 `lucide-react` 并更新锁文件，npm 审计报告 0 vulnerabilities。
 - `npm run typecheck`、`npm run lint`：退出 0。
 - `npm run test`：18 项通过；包括保存队列、迁移、文档树及备份校验。
 - `npm run test:e2e`：28 项通过；Chrome/Playwright 隔离上下文，详见 `tests/workspace.spec.ts`。
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`：7 项通过，覆盖 SQLite 冲突、批次、引用、备份回滚及单实例锁；构建目录设为 `src-tauri/target/verified-rebuild`。
 - 公式转换回归前两次完整执行为 20/21：引用测试切换文档后未等待目标文档显示，误将新标题写入原文档；补充等待条件后重跑，结果见上。
+- 编辑器和下载逻辑已从主界面拆分；重构后类型检查、静态检查、18 项单元测试和 28 项浏览器测试通过。
+- 构建缓存清理前逻辑大小为 16,750,945,047 字节；从干净缓存完成桌面构建后，再次清理生成的缓存，最终为 41,236,670 字节；保留两条桌面启动路径、两份 MSI 和对应图标资源。该数字按文件长度相加，硬链接可能使其与实际物理磁盘回收量不同。
 - `npm run build`：通过；Vite 报主包超过 500 kB 的分块警告。
 - `npm run tauri build -- --bundles msi`：在独立 `target/verified-rebuild` 构建退出 0，产出 Windows x64 MSI 和可执行文件，新产物先构建于 `target/verified-rebuild`，旧版退出后已复制到 `target/final-build`，EXE 哈希一致。此前全目标打包在 NSIS 下载阶段超时，MSI 单目标后续成功。
 - `npx playwright test tests/screenshots.spec.ts`：通过，产生真实 Web 主界面、搜索和图谱截图。
@@ -73,7 +75,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `F70398FE3050ADB0CE44FE5D2D9A7FF075D4BA4C2F322A11C82581E0B9816E97`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
+最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `4EA8A74CB31F86A1B9FFAA7A708BF83F3662F9BE020B32913178A945F8B3FDAB`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 
