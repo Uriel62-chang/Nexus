@@ -23,7 +23,6 @@
     "@mantine/hooks": "^9.8.3",
     "@tauri-apps/api": "2.12.5",
     "dexie": "^4.4.7",
-    "fflate": "^0.8.3",
     "katex": "^0.19.1",
     "prosemirror-history": "^1.5.2",
     "prosemirror-state": "^1.4.4",
