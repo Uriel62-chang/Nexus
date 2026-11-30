@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
 import { editorSchema } from './components/referenceSchema'
+import { displayMathInput, parseDisplayMath } from './components/displayMath'
 import { setReferenceEnvironment } from './components/referenceEnvironment'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
@@ -22,7 +23,13 @@ import './App.css'
 function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}:{doc:Doc;documents:Doc[];onSaved:(d:Doc)=>void;register:(flush:()=>Promise<boolean>)=>void;onError:(error:string)=>void;titleSaving:boolean;titleFailed:boolean}) {
   const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0)
   const uploads=useRef(new Set<Promise<string>>())
-  const editor=useCreateBlockNote({schema:editorSchema,dictionary:zh,initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(e instanceof Error?e.message:String(e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
+  const editor=useCreateBlockNote({schema:editorSchema,dictionary:zh,extensions:[displayMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
+    const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
+    const text=event.clipboardData?.getData('text/plain')
+    const latex=text===undefined?undefined:parseDisplayMath(text)
+    if(latex && !view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content) && block.content.length===0){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
+    return text?.startsWith('$$') ? defaultPasteHandler({plainTextAsMarkdown:false}) : defaultPasteHandler()
+  },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(e instanceof Error?e.message:String(e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
   const [status,setStatus]=useState<SaveState>('已保存')
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))
   const flush=useCallback(async()=>{let waited=false;while(uploads.current.size){waited=true;await Promise.allSettled([...uploads.current])}if(waited)await new Promise<void>(resolve=>setTimeout(resolve,0));return queue.flush()},[queue])

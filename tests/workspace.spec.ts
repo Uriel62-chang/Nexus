@@ -104,6 +104,7 @@ test('document references survive rename, trash and restore',async({page})=>{
  await page.locator('.bn-suggestion-menu-item').filter({hasText:'引用目标'}).click()
  await expect(editor.locator('.doc-reference')).toHaveText('引用目标')
  await page.locator('.sidebar').getByRole('button',{name:'引用目标',exact:true}).click()
+ await expect(page.getByLabel('文档标题')).toHaveValue('引用目标')
  await page.getByLabel('文档标题').fill('目标新名')
  await expect(page.locator('.outline').getByRole('button',{name:'引用来源'})).toBeVisible()
  await page.locator('.outline').getByRole('button',{name:'引用来源'}).click();await expect(page.locator('.doc-reference')).toHaveText('目标新名')
@@ -162,4 +163,32 @@ test('empty search lists recently opened documents and retains order after reloa
 })
 test('tree rejects cycles and restores a deleted subtree without search leakage',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await page.getByLabel('文档标题').fill('树父节点');await page.getByRole('button',{name:'新建子文档',exact:true}).click();await expect(page.getByLabel('文档标题')).toHaveValue('未命名');await page.getByLabel('文档标题').fill('树子节点');await page.locator('.sidebar').getByRole('button',{name:'树父节点',exact:true}).click();await page.getByLabel('移动文档').selectOption({label:'树子节点'});await expect(page.getByRole('alert')).toContainText('不能移动');await page.getByRole('button',{name:'关闭',exact:true}).click();page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'移入回收站'}).click();await page.keyboard.press('Control+k');await page.getByPlaceholder('搜索文档').fill('树子节点');await expect(page.getByRole('dialog').getByRole('button',{name:/树子节点/})).toHaveCount(0);await page.keyboard.press('Escape');await page.getByRole('button',{name:'回收站',exact:true}).click();await expect(page.locator('main p').filter({hasText:'树父节点'})).toBeVisible();await page.getByRole('button',{name:'恢复'}).click();await page.keyboard.press('Control+k');await page.getByPlaceholder('搜索文档').fill('树子节点');await expect(page.getByRole('dialog').getByRole('button',{name:/树子节点/})).toBeVisible()
+})
+
+
+test('display math converts typing and paste, persists and leaves invalid text intact',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await page.getByLabel('文档标题').fill('自动公式')
+ const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click();await page.keyboard.type('$$q=k\\cdot v$$')
+ await expect(page.getByLabel('公式 LaTeX')).toHaveValue('q=k\\cdot v');await expect(page.locator('.formula-block .katex')).toBeVisible()
+ await page.getByRole('button',{name:'工作台',exact:true}).click();await page.locator('.sidebar').getByRole('button',{name:'自动公式',exact:true}).click();await page.reload();await expect(page.getByLabel('公式 LaTeX')).toHaveValue('q=k\\cdot v')
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click()
+ await editor.evaluate(el=>{const data=new DataTransfer();data.setData('text/plain','$$\n\\frac{1}{2}\n$$');el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))})
+ await expect(page.getByLabel('公式 LaTeX')).toHaveValue('\\frac{1}{2}')
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await page.keyboard.type('$$\\badcommand{$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0);await expect(editor).toContainText('$$\\badcommand{$$')
+})
+
+test('display math protects ordinary content and undo',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click()
+ await page.keyboard.type('$$x+1$$');await expect(page.getByLabel('公式 LaTeX')).toHaveValue('x+1');await page.keyboard.press('Control+z');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0);await expect(editor).toContainText('$$x+1$$')
+ await page.keyboard.press('Control+Shift+z');await expect(page.getByLabel('公式 LaTeX')).toHaveValue('x+1')
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await page.keyboard.type('prefix $$x$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0);await expect(editor).toContainText('prefix $$x$$')
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await page.keyboard.type('/code');await page.locator('.bn-suggestion-menu-item').filter({hasText:'代码块'}).first().click();await page.keyboard.type('$$x$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0);await expect(editor).toContainText('$$x$$')
+})
+
+test('display math paste undo and protected contexts',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click()
+ const paste=async(text:string)=>editor.evaluate((el,text)=>{const data=new DataTransfer();data.setData('text/plain',text);el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))},text)
+ await paste('$$x$$');await expect(page.getByLabel('公式 LaTeX')).toHaveValue('x');await page.keyboard.press('Control+z');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0);await page.keyboard.press('Control+Shift+z');await expect(page.getByLabel('公式 LaTeX')).toHaveValue('x')
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await paste('$$\\badcommand{$$');await expect(editor).toContainText('$$\\badcommand{$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0)
+ await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await page.keyboard.type('before');await paste('$$x$$');await expect(editor).toContainText('before$$x$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0)
 })
