@@ -76,7 +76,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,832,128 字节），SHA-256 `EE96E4B4542B0104160C0CD4D635FA10628324174C99D9908136F2245E08FDE9`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
+最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,832,128 字节），SHA-256 `02C7F74013500D646DB7D3EE2A98ADC8CCB1E47066070776409F50E97337A248`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 
@@ -115,3 +115,5 @@ Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPD
 设置新增浅色/深色、简体中文/English 并保存在本地；主题作用于编辑器和窗口，并按主题选择对应图标。46 项 Web 端到端测试及 19 项数据测试通过；已检查 Web 深色截图。桌面系统标题栏、任务栏图标及重启保持尚需人工确认；部分底层异常详细信息可能保留原始语言，已有用户文档内容不自动翻译。
 
 设置页标题简化为“主题”和“语言”，备份文件输入文案跟随应用语言；3 项设置与备份相关端到端测试通过，桌面系统文件选择对话框仍使用 Windows 的显示语言。
+
+补充 Tauri 窗口主题权限，修复标题栏主题调用被拦截，并独立处理图标切换失败。主题设置 Web 测试及桌面构建通过；Windows 标题栏实时切换及重启显示待人工确认。
