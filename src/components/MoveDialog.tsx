@@ -17,7 +17,7 @@ export function MoveDialog({documents,sourceId,onClose,onMove}:{documents:Doc[];
  const confirmMove=async()=>{if(target===undefined||busy)return;setBusy(true);setError('');try{await onMove(target)}catch(e){setError(`移动失败：${String(e)}`);setBusy(false)}}
  return <div className="overlay" onClick={()=>{if(!busy)onClose()}}><div className="dialog move-dialog" role="dialog" aria-modal="true" aria-label="移动文档" onClick={e=>e.stopPropagation()}>
   <h3>移动文档</h3><p>将“{source?.title||'未命名'}”移动到所选位置下</p>
-  <div className="move-tree" aria-label="选择目标位置"><div className={'move-tree-row'+(target===null?' selected':'')}><span className="move-tree-spacer"/><label><input type="radio" name="move-target" checked={target===null} disabled={busy} onChange={()=>setTarget(null)}/><span>顶级</span></label></div>{renderTree(null,0,false)}</div>
+  <div className="move-tree" aria-label="选择目标位置">{renderTree(null,0,false)}</div><label className="move-root-option"><input type="radio" name="move-target" checked={target===null} disabled={busy} onChange={()=>setTarget(null)}/> 移至顶层</label>
   {error&&<p className="move-error" role="alert">{error}</p>}
   <div className="move-dialog-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button type="button" className="move-confirm" disabled={target===undefined||busy} onClick={()=>void confirmMove()}>{busy?'移动中…':'确认'}</button></div>
  </div></div>
