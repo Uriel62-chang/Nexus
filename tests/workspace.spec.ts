@@ -200,3 +200,12 @@ test('pasting a markdown document converts display math while preserving structu
  await expect(page.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v');await expect(editor.locator('h1')).toContainText('智能交通系统');await expect(editor.locator('strong').first()).toContainText('感知层');await expect(editor.locator('table')).toContainText('计算机视觉');await expect(editor).toContainText('$q$');await expect(editor).toContainText('$$\\badcommand{$$');await expect(editor).toContainText('$$x$$');await expect(editor).toContainText('graph TD')
  await page.getByRole('button',{name:'工作台',exact:true}).click();await page.locator('.sidebar').getByRole('button',{name:'交通粘贴测试',exact:true}).click();await page.reload();await expect(page.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v');await expect(editor.locator('table')).toContainText('计算机视觉')
 })
+
+test('pasting markdown with formulas into existing text keeps text and supports undo',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await page.getByLabel('文档标题').fill('已有正文公式');const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click();await page.keyboard.type('before AFTER');for(let i=0;i<6;i++)await page.keyboard.press('ArrowLeft')
+ const markdown='## 标题\n\n正文\n\n$$\nq = k \\cdot v\n$$\n\n结尾'
+ await editor.evaluate((el,text)=>{const data=new DataTransfer();data.setData('text/plain',text);el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))},markdown)
+ await expect(page.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v');await expect(editor).toContainText('before');await expect(editor).toContainText('AFTER');await expect(editor).toContainText('标题');await expect(editor).toContainText('结尾')
+ await page.keyboard.press('Control+z');await expect(page.locator('.formula-block')).toHaveCount(0);await expect(editor).toContainText('before AFTER');await page.keyboard.press('Control+Shift+z');await expect(page.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v')
+ await page.getByRole('button',{name:'工作台',exact:true}).click();await page.locator('.sidebar').getByRole('button',{name:'已有正文公式',exact:true}).click();await page.reload();await expect(page.locator('.formula-block')).toHaveAttribute('data-latex','q = k \\cdot v')
+})

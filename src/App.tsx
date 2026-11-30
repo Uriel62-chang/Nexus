@@ -27,9 +27,10 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
-    if(!view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content) && block.content.length===0){
-      if(latex){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
-      if(text){
+    if(!view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content)){
+      const empty=block.content.length===0
+      if(latex && empty){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
+      if(text && (!latex || empty)){
         const marked=markDisplayMath(text)
         if([...marked.formulas.values()].some(value=>value.latex)){
           const parsed=editor.tryParseMarkdownToBlocks(marked.markdown)
@@ -41,7 +42,7 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
             }
             return item
           })
-          if(found===marked.formulas.size){editor.replaceBlocks([block],blocks);return true}
+          if(found===marked.formulas.size){if(empty)editor.replaceBlocks([block],blocks);else editor.pasteHTML(editor.blocksToFullHTML(blocks),true);return true}
         }
       }
     }
