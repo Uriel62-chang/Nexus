@@ -11,7 +11,7 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 | 功能 | 当前情况 |
 |---|---|
 | F01 工作区与文档树 | 已实现；Web 有创建、子树、五层及循环阻止测试，最近打开记录持久化。用户确认桌面创建父子、阻止循环移动及恢复父子；最近打开记录桌面逐项验收仍待补充。 |
-| F02 块编辑 | BlockNote 中文界面、文本、标题、列表、待办、代码、表格与本地图片；Web 表格和 PNG 保存测试通过；用户确认桌面本地 PNG 上传、保存与断网重开显示，SQLite 内嵌图片与原文件一致，并确认桌面中文输入、标题、检查清单、代码块和表格的编辑及重启保留。用户反馈桌面加粗按钮及 Ctrl+B 未生效；已增强选区与焦点同步，Web 和 Edge 中鼠标及快捷键测试通过，桌面修复待复测。 |
+| F02 块编辑 | BlockNote 中文界面、文本、标题、列表、待办、代码、表格与本地图片；Web 表格和 PNG 保存测试通过；用户确认桌面本地 PNG 上传、保存与断网重开显示，SQLite 内嵌图片与原文件一致，并确认桌面中文输入、标题、检查清单、代码块和表格的编辑及重启保留。用户反馈桌面加粗和颜色未生效；确认所选文字带有与其他样式互斥的行内代码标记。已增加代码标记切换，并在对选区应用文字样式时将所选代码转换为普通文字；真实隔离 WebView2 已验证加粗、颜色、撤销和切换保存，正式桌面版待用户复测。 |
 | F03 自动保存 | 文档 ID/版本串行、500 ms 防抖、2 秒最大等待、失败重试、切换和桌面关闭前等待；单元测试覆盖慢写入及失败。浏览器强关不能保证异步写入。 |
 | F04 搜索 | Web 中英文、大小写、字面 `%`/`_`、最近打开、路径和摘要有测试；用户确认桌面中英文大小写、`%` 和 `_` 的字面匹配。 |
 | F05 收藏与回收站 | Web 测试收藏重启、父子批次删除恢复和搜索排除；用户确认桌面收藏重启保留、父子删除后搜索排除及整批恢复。 |
@@ -53,7 +53,7 @@ M0 脚手架和 Web 构建已完成；M1 Web 编辑与持久化闭环已自动�
 - 此前 `npm ci` 在当时的锁文件上重装成功；本次移除了未使用的 `lucide-react` 并更新锁文件，npm 审计报告 0 vulnerabilities。
 - `npm run typecheck`、`npm run lint`：退出 0。
 - `npm run test`：18 项通过；包括保存队列、迁移、文档树及备份校验。
-- `npm run test:e2e`：32 项通过；Chrome/Playwright 隔离上下文，详见 `tests/workspace.spec.ts`。
+- `npm run test:e2e`：37 项通过；Chrome/Playwright 隔离上下文，详见 `tests/workspace.spec.ts`。
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`：7 项通过，覆盖 SQLite 冲突、批次、引用、备份回滚及单实例锁；构建目录设为 `src-tauri/target/verified-rebuild`。
 - 公式转换回归前两次完整执行为 20/21：引用测试切换文档后未等待目标文档显示，误将新标题写入原文档；补充等待条件后重跑，结果见上。
 - 编辑器和下载逻辑已从主界面拆分；重构后类型检查、静态检查、18 项单元测试和 28 项浏览器测试通过。
@@ -76,7 +76,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `E23D5CD0E8B8E81D73AE25CBE6A55DA115903B27537864AB4E59DC1EA9748AAB`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
+最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,828,032 字节），SHA-256 `15ADF957444A53E10E83358B2588D5D3B622D00DAA7CDAF46148C4F18C8ABF20`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 
