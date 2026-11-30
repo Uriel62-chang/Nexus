@@ -192,3 +192,11 @@ test('display math paste undo and protected contexts',async({page})=>{
  await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await paste('$$\\badcommand{$$');await expect(editor).toContainText('$$\\badcommand{$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0)
  await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await editor.click();await page.keyboard.type('before');await paste('$$x$$');await expect(editor).toContainText('before$$x$$');await expect(page.getByLabel('公式 LaTeX')).toHaveCount(0)
 })
+
+test('pasting a markdown document converts display math while preserving structure and fenced code',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'＋ 新建文档',exact:true}).click();await page.getByLabel('文档标题').fill('交通粘贴测试');const editor=page.locator('.bn-editor[contenteditable="true"]');await editor.click()
+ const markdown=['# 智能交通系统（ITS）概述','','## 系统架构','','- **感知层**：采集交通数据','- **通信层**：传输数据','','| 技术名称 | 主要功能 |','| --- | --- |','| 计算机视觉 | 目标检测 |','','交通流关系：','','$$','q = k \\cdot v','$$','','其中：','','- $q$：交通流量','','$$\\badcommand{$$','','```mermaid','graph TD','    A[采集] --> B[决策]','    $$x$$','```'].join('\n')
+ await editor.evaluate((el,text)=>{const data=new DataTransfer();data.setData('text/plain',text);el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))},markdown)
+ await expect(page.getByLabel('公式 LaTeX')).toHaveValue('q = k \\cdot v');await expect(editor.locator('h1')).toContainText('智能交通系统');await expect(editor.locator('strong').first()).toContainText('感知层');await expect(editor.locator('table')).toContainText('计算机视觉');await expect(editor).toContainText('$q$');await expect(editor).toContainText('$$\\badcommand{$$');await expect(editor).toContainText('$$x$$');await expect(editor).toContainText('graph TD')
+ await page.getByRole('button',{name:'工作台',exact:true}).click();await page.locator('.sidebar').getByRole('button',{name:'交通粘贴测试',exact:true}).click();await page.reload();await expect(page.getByLabel('公式 LaTeX')).toHaveValue('q = k \\cdot v');await expect(editor.locator('table')).toContainText('计算机视觉')
+})

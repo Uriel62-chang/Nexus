@@ -20,3 +20,25 @@ export const displayMathInput=createExtension({
   return latex?{type:'formula',props:{latex}}:undefined
  }}]
 })
+
+/** Replace standalone display-math sections with unique Markdown paragraphs before parsing.
+ * Fenced and indented code is left untouched. */
+export function markDisplayMath(markdown:string):{markdown:string; formulas:Map<string,{latex?:string;raw:string}>} {
+ const lines=markdown.replace(/\r\n?/g,'\n').split('\n'), output:string[]=[], formulas=new Map<string,{latex?:string;raw:string}>()
+ let fence:{char:string;length:number}|undefined
+ for(let i=0;i<lines.length;i++){
+  const line=lines[i], marker=/^ {0,3}(`{3,}|~{3,})/.exec(line)
+  if(marker){const value=marker[1];if(!fence)fence={char:value[0],length:value.length};else if(value[0]===fence.char && value.length>=fence.length && /^ {0,3}(`+|~+)\s*$/.test(line))fence=undefined;output.push(line);continue}
+  if(fence || /^(?: {4}|\t)/.test(line)){output.push(line);continue}
+  let end=i, candidate=line.trim()
+  if(candidate==='$$'){
+   end=i+1
+   while(end<lines.length && lines[end].trim()!=='$$')end++
+   if(end===lines.length){output.push(line);continue}
+   candidate=lines.slice(i,end+1).join('\n').trim()
+  }
+  const latex=parseDisplayMath(candidate)
+  if(latex || /^\$\$[\s\S]*\$\$$/.test(candidate)){const token=`NexusDisplayMath${crypto.randomUUID().replace(/-/g,'')}Token`;formulas.set(token,{latex,raw:candidate});output.push('',token,'');i=end}else output.push(line)
+ }
+ return {markdown:output.join('\n'),formulas}
+}

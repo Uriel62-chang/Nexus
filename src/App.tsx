@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from '@blocknote/react'
 import { editorSchema } from './components/referenceSchema'
-import { displayMathInput, parseDisplayMath } from './components/displayMath'
+import { displayMathInput, markDisplayMath, parseDisplayMath } from './components/displayMath'
 import { setReferenceEnvironment } from './components/referenceEnvironment'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
@@ -27,7 +27,24 @@ function Editor({doc,documents,onSaved,register,onError,titleSaving,titleFailed}
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
-    if(latex && !view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content) && block.content.length===0){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
+    if(!view.composing && selection.empty && block.type==='paragraph' && Array.isArray(block.content) && block.content.length===0){
+      if(latex){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
+      if(text){
+        const marked=markDisplayMath(text)
+        if([...marked.formulas.values()].some(value=>value.latex)){
+          const parsed=editor.tryParseMarkdownToBlocks(marked.markdown)
+          let found=0
+          const blocks=parsed.map(item=>{
+            if(item.type==='paragraph' && item.children.length===0 && Array.isArray(item.content) && item.content.length===1 && item.content[0].type==='text' && 'text' in item.content[0] && typeof item.content[0].text==='string'){
+              const value=marked.formulas.get(item.content[0].text)
+              if(value){found++;return value.latex?{type:'formula' as const,props:{latex:value.latex}}:{type:'paragraph' as const,content:value.raw}}
+            }
+            return item
+          })
+          if(found===marked.formulas.size){editor.replaceBlocks([block],blocks);return true}
+        }
+      }
+    }
     return text?.startsWith('$$') ? defaultPasteHandler({plainTextAsMarkdown:false}) : defaultPasteHandler()
   },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(e instanceof Error?e.message:String(e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
   const [status,setStatus]=useState<SaveState>('已保存')
