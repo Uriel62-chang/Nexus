@@ -549,10 +549,10 @@ test('desktop reconnects an existing database after the configured directory dis
  await page.addInitScript(()=>{
   const w=window as unknown as {isTauri:boolean;__TAURI_INTERNALS__:unknown;__TAURI_EVENT_PLUGIN_INTERNALS__:unknown}
   w.isTauri=true
-  w.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>1,unregisterCallback:()=>{},invoke:async(cmd:string,args:{operation?:string;directory?:string})=>{
-   if(cmd==='choose_data_directory')return 'D:\\Nexus\\data'
-   if(cmd==='connect_existing_database'){sessionStorage.setItem('reconnected',args.directory??'');return args.directory+'\\nexus.sqlite3'}
-   if(cmd==='repository'){if(!sessionStorage.getItem('reconnected'))throw Error('D:\\tmp\\nexus.sqlite3 not found');if(args.operation==='location')return 'D:\\Nexus\\data\\nexus.sqlite3';if(args.operation==='list')return [];return null}
+  w.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>1,unregisterCallback:()=>{},invoke:async(cmd:string,args:{operation?:string;path?:string})=>{
+   if(cmd==='choose_database_file')return 'D:\\Nexus\\data\\custom.sqlite'
+   if(cmd==='connect_existing_database'){sessionStorage.setItem('reconnected',args.path??'');return args.path}
+   if(cmd==='repository'){if(!sessionStorage.getItem('reconnected'))throw Error('D:\\tmp\\nexus.sqlite3 not found');if(args.operation==='location')return 'D:\\Nexus\\data\\custom.sqlite';if(args.operation==='list')return [];return null}
    if(cmd==='plugin:event|listen')return 1
    return null
   }}
@@ -566,7 +566,7 @@ test('desktop reconnects an existing database after the configured directory dis
  expect(await page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBeNull()
  page.once('dialog',dialog=>dialog.accept())
  await page.getByRole('button',{name:'连接已有数据库'}).click()
- await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBe('D:\\Nexus\\data')
+ await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBe('D:\\Nexus\\data\\custom.sqlite')
  await page.getByRole('button',{name:'设置',exact:true}).click()
- await expect(page.locator('.settings-data')).toContainText('D:\\Nexus\\data\\nexus.sqlite3')
+ await expect(page.locator('.settings-data')).toContainText('D:\\Nexus\\data\\custom.sqlite')
 })

@@ -28,4 +28,5 @@ export async function deleteLiterature(id:string){if(native)await call('delete_l
 export async function exportData():Promise<{documents:Doc[];literature:Literature[]}>{if(native)return call('export_data');return db.transaction('r',db.documents,db.literature,async()=>({documents:await db.documents.toArray(),literature:await db.literature.toArray()}))}
 export async function replaceDocuments(documents:Doc[],literature:Literature[]){if(native){await call('replace_documents',{documents,literature});return}await db.transaction('rw',db.documents,db.settings,db.literature,async()=>{await db.documents.clear();await db.documents.bulkAdd(documents);await db.literature.clear();await db.literature.bulkAdd(literature);await db.settings.bulkDelete(['current','recent']);await db.settings.bulkPut([{key:'initialized',value:'1'},{key:'literature_initialized',value:'1'}])})}
 
-export const connectExistingDatabase=(directory:string)=>invoke<string>('connect_existing_database',{directory})
+export const chooseDatabaseFile=(english:boolean)=>invoke<string|null>('choose_database_file',{english})
+export const connectExistingDatabase=(path:string)=>invoke<string>('connect_existing_database',{path})
