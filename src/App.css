@@ -49,3 +49,10 @@
 .tree-row .tree-disclosure,.tree-row .tree-leaf{width:28px;flex:0 0 28px;text-align:center}.tree-row .tree-disclosure{padding:8px 0}
 
 .bn-editor .bn-trailing-block{min-height:2em;cursor:text}
+
+/* Code language stays discoverable, with token colors matched to the surface. */
+.bn-block-content[data-content-type="codeBlock"]>div>select{left:auto;right:14px;opacity:.8;z-index:1;padding:2px 4px;transition:none}
+.bn-block-content[data-content-type="codeBlock"]>pre{padding-top:36px}
+.bn-root[data-color-scheme="light"] .bn-block-content[data-content-type="codeBlock"]{background:#f3f5f7;color:#24292f}
+.bn-root[data-color-scheme="light"] .bn-block-content[data-content-type="codeBlock"]>div>select{color:#57606a}
+.bn-root[data-color-scheme="light"] .bn-block-content[data-content-type="codeBlock"] .shiki{color:var(--shiki-light)}

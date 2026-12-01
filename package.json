@@ -21,13 +21,17 @@
     "@handlewithcare/prosemirror-inputrules": "^0.1.4",
     "@mantine/core": "^9.8.3",
     "@mantine/hooks": "^9.8.3",
+    "@shikijs/langs": "^4.6.0",
+    "@shikijs/themes": "^4.6.0",
     "@tauri-apps/api": "2.12.5",
     "dexie": "^4.4.7",
+    "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
     "prosemirror-history": "^1.5.2",
     "prosemirror-state": "^1.4.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

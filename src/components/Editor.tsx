@@ -3,7 +3,8 @@ import { usePreferences, useTranslation, localizeError } from '../i18n'
 import { closeHistory } from 'prosemirror-history'
 import { Selection, TextSelection } from 'prosemirror-state'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
-import { SuggestionMenu } from '@blocknote/core/extensions'
+import { SuggestionMenu, SyntaxHighlightingExtension } from '@blocknote/core/extensions'
+import { detectPastedLanguage } from './codeBlock'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems, FormattingToolbarController, FormattingToolbar, BasicTextStyleButton, getFormattingToolbarItems, type FormattingToolbarProps } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
@@ -16,6 +17,8 @@ import { SaveQueue, type SaveState } from '../data/saveQueue'
 import { type Doc } from '../data/db'
 import { save } from '../data/repository'
 
+const syntaxHighlighting=SyntaxHighlightingExtension({createHighlighter:async()=>{const {createCodeHighlighter}=await import('./codeHighlighter');return createCodeHighlighter()}})
+
 function NexusFormattingToolbar(props:FormattingToolbarProps){
  const items=getFormattingToolbarItems(props.blockTypeSelectItems)
  return <FormattingToolbar {...props}>{items.slice(0,12)}<BasicTextStyleButton key="inlineCodeStyleButton" basicTextStyle="code"/>{items.slice(12)}</FormattingToolbar>
@@ -25,10 +28,14 @@ export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:
   const {language,theme}=usePreferences(),t=useTranslation(),dictionary=language==='en'?en:zh
   const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0)
   const uploads=useRef(new Set<Promise<string>>())
-  const editor=useCreateBlockNote({schema:editorSchema,dictionary,extensions:[displayMathInput,inlineMathInput],pasteHandler:({event,editor,defaultPasteHandler})=>{
+  const editor=useCreateBlockNote({schema:editorSchema,dictionary,extensions:[displayMathInput,inlineMathInput,syntaxHighlighting],pasteHandler:({event,editor,defaultPasteHandler})=>{
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
     const text=event.clipboardData?.getData('text/plain')
     const latex=text===undefined?undefined:parseDisplayMath(text)
+    if(text && block.type==='codeBlock' && block.props.language==='text' && Array.isArray(block.content) && block.content.length===0 && selection.empty && !view.composing){
+      const id=block.id
+      void detectPastedLanguage(text).then(language=>{const current=editor.getBlock(id);if(language && current?.type==='codeBlock' && current.props.language==='text' && Array.isArray(current.content) && current.content.map(item=>'text' in item?item.text:'').join('')===text)editor.updateBlock(id,{props:{language}})})
+    }
     if(!view.composing && block.type!=='codeBlock' && !selection.$to.parent.type.spec.code && Array.isArray(block.content) && !selection.$from.marks().some(mark=>mark.type.spec.code)){
       const empty=selection.empty && block.content.length===0
       if(latex && empty && block.type==='paragraph'){editor.updateBlock(block,{type:'formula',props:{latex}});return true}
