@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { readFileSync } from 'node:fs'
 import Dexie from 'dexie'
 import { newLiterature } from '../src/data/literature'
 import { validateBackup } from '../src/data/backup'
@@ -22,3 +23,5 @@ describe('document storage',()=>{
  it('relocates and reorders documents atomically while rejecting cycles',async()=>{const a=makeDoc('A'),b=makeDoc('B'),c=makeDoc('C'),child=makeDoc('child',a.id);a.order=0;b.order=1;c.order=2;await db.documents.bulkAdd([a,b,c,child]);await relocate(c.id,a.id,'before');expect((await db.documents.toArray()).filter(d=>!d.parentId).sort((x,y)=>x.order-y.order).map(d=>d.id)).toEqual([c.id,a.id,b.id]);await relocate(b.id,a.id,'inside');expect((await db.documents.get(b.id))?.parentId).toBe(a.id);await expect(relocate(a.id,b.id,'inside')).rejects.toThrow('不能移动');expect((await db.documents.get(a.id))?.parentId).toBeNull();await relocate(b.id,c.id,'after');expect((await db.documents.get(b.id))?.parentId).toBeNull();expect((await db.documents.toArray()).filter(d=>!d.parentId).sort((x,y)=>x.order-y.order).map(d=>d.id)).toEqual([c.id,b.id,a.id]);await trash(child.id);await expect(relocate(child.id,a.id,'inside')).rejects.toThrow()})
 
 })
+
+describe('desktop configuration',()=>{it('allows HTML5 drag and drop in the main Windows webview',()=>{const config=JSON.parse(readFileSync('src-tauri/tauri.conf.json','utf8'));expect(config.app.windows[0].dragDropEnabled).toBe(false)})})

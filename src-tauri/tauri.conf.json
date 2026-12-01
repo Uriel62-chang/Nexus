@@ -19,7 +19,8 @@
         "fullscreen": false,
         "minWidth": 960,
         "minHeight": 640,
-        "theme": "Light"
+        "theme": "Light",
+        "dragDropEnabled": false
       }
     ],
     "security": {

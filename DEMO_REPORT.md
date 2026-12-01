@@ -76,7 +76,7 @@ Web：上述自动测试、截图及性能测量。桌面：SQLite 和单实例�
 
 Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPDATA%\app.nexus.local\nexus.sqlite3`。二者不自动共享，数据未加密。备份可用于迁移，但实际跨模式恢复尚未手测；浏览器必须支持可确认写入的 File System Access 对话框，否则会阻止覆盖恢复。图片内嵌正文会增加数据库大小。强制退出可能丢失尚未提交的编辑；不要把 Demo 当作唯一数据副本。
 
-最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,840,320 字节），SHA-256 `D9CC0016B92B739A3370887CCB02A9FE4AC36F133E50179E6F2F9093E4ED4B1A`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
+最新 MSI：`E:\code\Nexus\src-tauri\target\final-build\release\bundle\msi\Nexus_0.1.0_x64_en-US.msi`（6,840,320 字节），SHA-256 `F03CBAC39DE2F65C9A98963469A52100F2C80C6DC576D6B02049F5A35488EC22`；未数字签名。最新可执行文件：`E:\code\Nexus\src-tauri\target\final-build\release\nexus.exe`；其 16、24、32、48、64、256 像素图标资源均与浅雾蓝 ICO 对应内容逐字节一致。Windows 文件管理器中的图标缓存未自动验证。
 
 此前卡巴斯基对旧目录的 `tauri-runtime` 构建脚本可执行文件报 `HEUR:Exploit.Win32.Convagent.gen`。本地依赖包哈希与 crates.io 官方校验值及锁文件一致，包内 `build.rs` 与本地源码一致；这不能证明当时被检测的可执行文件安全或断定误报。旧被检测文件未重新执行；后续在独立目录从锁定依赖重建并通过原生测试和 MSI 构建。第三方许可说明随 Web/桌面资源分发。
 
@@ -123,3 +123,5 @@ Web 数据位于浏览器当前 origin 的 IndexedDB；桌面实际路径 `%APPD
 回收站名称单元格恢复表格布局，修复父文档行分隔线错位；单元格几何对齐和回收站操作测试通过，桌面界面待人工确认。
 
 本轮优化：增加备份完成反馈、最近确认备份时间和可关闭提醒；覆盖长文混排与离线编辑；支持独立恢复子文档子树和引用阻止时的跳转；文档树支持同级排序及移入子级；搜索支持字段、层级筛选和高亮，完善英文与深色模式。提醒仅在程序运行期间出现，浏览器下载无法确认文件落盘，不记录为已确认备份。Web 端到端 54 项、Web 数据 22 项、SQLite 原生 10 项通过。500 篇短文档 Web 隔离测试 20 次，搜索 p95 87 ms、切换 p95 339 ms，结果取决于环境，不代表桌面实测。桌面版最新备份对话框、拖拽、恢复和系统主题仍需人工验收。
+
+修复 Windows WebView2 原生拖放拦截导致文档树拖拽不可用：关闭 Tauri 内部拖放接管，并阻止未处理的外部文件拖放导航。浏览器端拖拽与图片保存共 4 项测试、23 项数据/配置测试及桌面构建通过；Windows 桌面实际鼠标拖拽与文件拖入行为待人工验证。
