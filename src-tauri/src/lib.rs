@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use tauri::Manager;
 use std::{collections::{HashSet,BTreeSet}, time::Duration};
@@ -56,11 +56,30 @@ fn validate_literature(items:&[Value],docs:&[Value])->Result<(),String>{
 fn all_literature(conn:&Connection)->Result<Vec<Value>,String>{let mut stmt=conn.prepare("SELECT data FROM literature").map_err(|e|e.to_string())?;let rows=stmt.query_map([],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?;rows.map(|r|serde_json::from_str(&r.map_err(|e|e.to_string())?).map_err(|e|e.to_string())).collect()}
 fn write_literature(conn:&Connection,item:&Value)->Result<(),String>{let id=str_field(item,"id")?;let data=serde_json::to_string(item).map_err(|e|e.to_string())?;conn.execute("INSERT INTO literature(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![id,data]).map_err(|e|e.to_string())?;Ok(())}
 fn timestamp()->String{chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)}
-fn db_path(app:&tauri::AppHandle)->Result<std::path::PathBuf,String>{let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;Ok(dir.join("nexus.sqlite3"))}
+// A configured database must already exist. Never silently create a new empty
+// workspace when a relocated drive or file is unavailable.
+fn read_database_location(config:&std::path::Path)->Result<Option<std::path::PathBuf>,String>{
+ let bytes=match std::fs::read(config){Ok(bytes)=>bytes,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(format!("无法读取数据位置配置 {}：{e}",config.display()))};
+ let value:Value=serde_json::from_slice(&bytes).map_err(|e|format!("数据位置配置无效：{e}"))?;
+ let path=value.get("databasePath").and_then(Value::as_str).filter(|s|!s.trim().is_empty()).ok_or("数据位置配置缺少数据库路径")?;
+ let path=std::path::PathBuf::from(path);
+ if !path.is_absolute(){return Err("数据位置必须为绝对路径".into())}
+ match std::fs::metadata(&path){Ok(info) if info.is_file()=>Ok(Some(path)),Ok(_)=>Err("配置的数据位置不是文件".into()),Err(e)=>Err(format!("无法访问配置的数据库 {}：{e}",path.display()))}
+}
+fn database_location(dir:&std::path::Path,exe_dir:&std::path::Path)->Result<(std::path::PathBuf,bool),String>{
+ // An explicit configuration next to the executable makes a portable install
+ // independent of Windows application-data redirection.
+ for config in [exe_dir.join("storage-location.json"),dir.join("storage-location.json")]{if let Some(path)=read_database_location(&config)?{return Ok((path,true))}}
+ std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;Ok((dir.join("nexus.sqlite3"),false))
+}
+fn open_database(path:&std::path::Path,configured:bool)->Result<Connection,String>{
+ if configured {Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)} else {Connection::open(path)}.map_err(|e|format!("无法打开数据库 {}：{e}",path.display()))
+}
+fn db_path(app:&tauri::AppHandle)->Result<(std::path::PathBuf,bool),String>{let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|format!("无法确定程序位置：{e}"))?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?;database_location(&dir,exe_dir)}
 #[tauri::command]
 fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value,String>{
-    let path=db_path(&app)?;if operation=="location" {return Ok(json!(path.to_string_lossy()))}
-    let mut conn=Connection::open(path).map_err(|e|e.to_string())?;
+    let (path,configured)=db_path(&app)?;if operation=="location" {return Ok(json!(path.to_string_lossy()))}
+    let mut conn=open_database(&path,configured)?;
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
     let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>2{return Err("不支持的数据库版本".into())}
     conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS literature(id TEXT PRIMARY KEY,data TEXT NOT NULL); PRAGMA user_version=2;").map_err(|e|e.to_string())?;
@@ -123,6 +142,24 @@ fn save_export(name:String,content:String)->Result<bool,String>{
 #[cfg(test)]
 mod tests {
  use super::*;
+ #[test] fn configured_database_requires_existing_file_and_never_creates_it(){
+  let dir=std::env::temp_dir().join(format!("nexus-path-test-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&dir).unwrap();
+  let default=database_location(&dir,&dir).unwrap();assert_eq!(default,(dir.join("nexus.sqlite3"),false));
+  let target=dir.join("relocated.sqlite3");let config=dir.join("storage-location.json");std::fs::write(&config,serde_json::to_vec(&json!({"databasePath":target})).unwrap()).unwrap();
+  assert!(database_location(&dir,&dir).is_err());assert!(!target.exists());assert!(open_database(&target,true).is_err());assert!(!target.exists());
+  let c=Connection::open(&target).unwrap();c.execute("CREATE TABLE test(value TEXT)",[]).unwrap();c.execute("INSERT INTO test VALUES('preserved')",[]).unwrap();drop(c);
+  let (resolved,configured)=database_location(&dir,&dir).unwrap();assert!(configured);assert_eq!(resolved,target);let c=open_database(&resolved,configured).unwrap();assert_eq!(c.query_row("SELECT value FROM test",[],|r|r.get::<_,String>(0)).unwrap(),"preserved");drop(c);
+  std::fs::write(&config,b"{bad json").unwrap();assert!(database_location(&dir,&dir).is_err());std::fs::write(&config,b"{\"databasePath\":\"relative.sqlite3\"}").unwrap();assert!(database_location(&dir,&dir).is_err());
+  std::fs::remove_file(&config).unwrap();std::fs::remove_file(&target).unwrap();std::fs::remove_dir(&dir).unwrap();
+ }
+ #[test] fn executable_config_takes_precedence_and_missing_target_is_error(){
+  let root=std::env::temp_dir().join(format!("nexus-location-test-{}",uuid::Uuid::new_v4()));let app=root.join("app");let bin=root.join("bin");std::fs::create_dir_all(&app).unwrap();std::fs::create_dir_all(&bin).unwrap();
+  let a=root.join("app.sqlite3");let b=root.join("portable.sqlite3");drop(Connection::open(&a).unwrap());drop(Connection::open(&b).unwrap());
+  let app_config=app.join("storage-location.json");let bin_config=bin.join("storage-location.json");std::fs::write(&app_config,serde_json::to_vec(&json!({"databasePath":a})).unwrap()).unwrap();std::fs::write(&bin_config,serde_json::to_vec(&json!({"databasePath":b})).unwrap()).unwrap();
+  assert_eq!(database_location(&app,&bin).unwrap(),(b.clone(),true));std::fs::remove_file(&b).unwrap();assert!(database_location(&app,&bin).is_err());assert!(!b.exists());
+  std::fs::remove_file(&bin_config).unwrap();assert_eq!(database_location(&app,&bin).unwrap(),(a.clone(),true));
+  std::fs::remove_file(&app_config).unwrap();std::fs::remove_file(&a).unwrap();std::fs::remove_dir(&app).unwrap();std::fs::remove_dir(&bin).unwrap();std::fs::remove_dir(&root).unwrap();
+ }
  fn db()->Connection{let c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL);").unwrap();c}
  fn doc(id:&str,parent:Option<&str>)->Value{json!({"id":id,"parentId":parent,"title":"A","body":[],"text":"","favorite":false,"order":0,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","deletedAt":null,"deletionBatch":null,"revision":0})}
  #[test] fn version_conflict_preserves_newer_content(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"new"})).unwrap();assert!(execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"old"})).is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"new");}
