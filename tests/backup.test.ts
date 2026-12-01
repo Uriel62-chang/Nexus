@@ -1,3 +1,4 @@
+import { localizeError } from '../src/i18n'
 import { describe, expect, it } from 'vitest'
 import { makeDoc } from '../src/data/db'
 import { newLiterature } from '../src/data/literature'
@@ -11,3 +12,5 @@ describe('backup validation',()=>{
  it('rejects malformed blocks and dates before replacing any data',()=>{const d=makeDoc('A');d.body=[null];expect(()=>validateBackup({schemaVersion:1,documents:[d]})).toThrow();d.body=[];d.createdAt='not-a-date';expect(()=>validateBackup({schemaVersion:1,documents:[d]})).toThrow()})
  it('rejects missing parents and cycles',()=>{const a=makeDoc('A'),b=makeDoc('B',a.id);a.parentId=b.id;expect(()=>validateBackup({schemaVersion:1,documents:[a,b]})).toThrow();a.parentId=crypto.randomUUID();expect(()=>validateBackup({schemaVersion:1,documents:[a]})).toThrow()})
 })
+
+describe('localized errors',()=>{it('translates longer storage errors without partially replacing them',()=>{expect(localizeError('en',Error('文档不存在或已删除'))).toBe('Error: Document does not exist or has been deleted');expect(localizeError('en',Error('父文档不存在或已删除'))).toBe('Error: Parent document does not exist or has been deleted');expect(localizeError('zh',Error('备份格式无效'))).toContain('备份格式无效')})})
