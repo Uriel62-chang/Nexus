@@ -542,7 +542,7 @@ test('desktop storage chooser handles cancel, migration and errors',async({page}
    return null
   }}
   w.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
- });await page.goto('/');await page.getByRole('button',{name:'设置',exact:true}).click();const section=page.locator('.settings-data'),button=section.getByRole('button',{name:'更改目录'});await expect(section).toContainText('D:\\Original\\nexus.sqlite3');await button.click();await expect(section).toContainText('D:\\Original\\nexus.sqlite3');expect(await page.evaluate(()=>(window as unknown as {storageTest:{moves:number}}).storageTest.moves)).toBe(0);await page.evaluate(()=>{(window as unknown as {storageTest:{choice:string}}).storageTest.choice='E:\\NexusData'});await button.click();await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3');await expect(section.getByRole('status')).toContainText('原数据库保留');await page.evaluate(()=>{const state=(window as unknown as {storageTest:{choice:string;failure:boolean}}).storageTest;state.choice='E:\\Existing';state.failure=true});await button.click();await expect(page.getByRole('alert')).toContainText('目标目录已存在 nexus.sqlite3');await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3')
+ });await page.goto('/');await page.getByRole('button',{name:'设置',exact:true}).click();const section=page.locator('.settings-data'),button=section.getByRole('button',{name:'迁移现行数据库'});await expect(section).toContainText('D:\\Original\\nexus.sqlite3');await button.click();await expect(section).toContainText('D:\\Original\\nexus.sqlite3');expect(await page.evaluate(()=>(window as unknown as {storageTest:{moves:number}}).storageTest.moves)).toBe(0);await page.evaluate(()=>{(window as unknown as {storageTest:{choice:string}}).storageTest.choice='E:\\NexusData'});page.once('dialog',dialog=>dialog.dismiss());await button.click();await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3');await expect(section.getByRole('status')).toContainText('原数据库保留');await page.evaluate(()=>{const state=(window as unknown as {storageTest:{choice:string;failure:boolean}}).storageTest;state.choice='E:\\Existing';state.failure=true});await button.click();await expect(page.getByRole('alert')).toContainText('目标目录已存在 nexus.sqlite3');await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3')
 })
 
 test('desktop reconnects an existing database after the configured directory disappears',async({page})=>{
@@ -569,4 +569,24 @@ test('desktop reconnects an existing database after the configured directory dis
  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBe('D:\\Nexus\\data\\custom.sqlite')
  await page.getByRole('button',{name:'设置',exact:true}).click()
  await expect(page.locator('.settings-data')).toContainText('D:\\Nexus\\data\\custom.sqlite')
+})
+
+test('desktop migration asks before deleting the original database',async({page})=>{
+ await page.addInitScript(()=>{
+  const w=window as unknown as {isTauri:boolean;__TAURI_INTERNALS__:unknown;__TAURI_EVENT_PLUGIN_INTERNALS__:unknown;deletions:boolean[]}
+  w.isTauri=true;w.deletions=[]
+  w.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>1,unregisterCallback:()=>{},invoke:async(cmd:string,args:{operation?:string;deleteOriginal?:boolean})=>{
+   if(cmd==='choose_data_directory')return 'E:\\New'
+   if(cmd==='move_data_directory')return 'E:\\New\\nexus.sqlite3'
+   if(cmd==='finish_data_migration'){w.deletions.push(!!args.deleteOriginal);return null}
+   if(cmd==='repository'){if(args.operation==='location')return 'D:\\Old\\nexus.sqlite3';if(args.operation==='list')return [];return null}
+   if(cmd==='plugin:event|listen')return 1
+   return null
+  }};w.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
+ })
+ await page.goto('/');await page.getByRole('button',{name:'设置',exact:true}).click()
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('D:\\Old\\nexus.sqlite3');expect(dialog.message()).toContain('永久删除');await dialog.accept()})
+ await page.getByRole('button',{name:'迁移现行数据库'}).click()
+ await expect(page.getByRole('status')).toContainText('原数据库已删除')
+ expect(await page.evaluate(()=>(window as unknown as {deletions:boolean[]}).deletions)).toEqual([true])
 })

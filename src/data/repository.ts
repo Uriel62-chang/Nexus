@@ -6,6 +6,7 @@ const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('reposito
 export const desktop=native
 export const chooseDataDirectory=(english:boolean)=>invoke<string|null>('choose_data_directory',{english})
 export const moveDataDirectory=(directory:string)=>invoke<string>('move_data_directory',{directory})
+export const finishDataMigration=(deleteOriginal:boolean)=>invoke<void>('finish_data_migration',{deleteOriginal})
 export const location=()=>native?call<string>('location'):Promise.resolve('当前浏览器的 IndexedDB')
 export async function init(){if(!native)return webInit();await call('init',{documents:seedDocuments()});const docs=await call<Doc[]>('list');await call('init_literature',{items:seedLiterature(docs.find(d=>d.title==='文献阅读笔记')?.id??null)})}
 export const listDocuments=():Promise<Doc[]>=>native?call('list'):db.documents.toArray()
