@@ -4,7 +4,7 @@ type Language = {name:string; aliases?:string[]}
 export function createLanguageMenu(languages:Record<string,Language>,current:string,isEnglish:boolean,onChange:(id:string)=>void){
  const button=document.createElement('button');button.type='button';button.className='nexus-code-language';button.setAttribute('aria-label','代码语言 / Code language');button.setAttribute('aria-haspopup','listbox');button.dataset.language=current
  const label=document.createElement('span');label.textContent=languages[current]?.name??current
- const arrow=document.createElement('span');arrow.className='nexus-code-language-arrow';arrow.setAttribute('aria-hidden','true');arrow.textContent='⌄';button.append(label,arrow)
+ button.append(label)
  let popup:HTMLDivElement|undefined, active=0, matches:[string,Language][]=[]
  const close=(restore=false)=>{if(!popup)return;popup.remove();popup=undefined;document.removeEventListener('mousedown',outside,true);window.removeEventListener('resize',closeOnMove);window.removeEventListener('scroll',closeOnMove,true);if(restore && button.isConnected)button.focus()}
  const outside=(event:MouseEvent)=>{if(event.target instanceof Node && !popup?.contains(event.target) && !button.contains(event.target))close()}
