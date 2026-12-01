@@ -13,7 +13,7 @@ export function installCodeIndentation(editor:typeof editorSchema.BlockNoteEdito
   if(event.key==='Enter'){
    if(event.shiftKey || !selection.empty)return
    const line=text.slice(from===0?0:text.lastIndexOf('\n',from-1)+1,from),indent=/^[\t ]*/.exec(line)?.[0]??''
-   if(!indent || line.trim()==='')return
+   if(!indent)return
    event.preventDefault();event.stopPropagation();view.dispatch(view.state.tr.insertText('\n'+indent,selection.from,selection.to).scrollIntoView());return
   }
   event.preventDefault();event.stopPropagation()
