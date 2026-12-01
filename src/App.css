@@ -45,3 +45,5 @@
 .search-controls{display:flex;gap:8px;margin:10px 0}.search-controls select{min-width:0;flex:1;padding:7px 9px;border:1px solid #e3e7eb;border-radius:5px;background:#fff;color:#3d4b5b}.search-empty{color:#8995a2;font-size:13px;padding:8px}.dialog mark{background:#ffe69a;color:#20252b;border-radius:2px}[data-theme=dark] .search-controls select{background:#293441;border-color:#425162;color:#e6ebf1}[data-theme=dark] .dialog mark{background:#805f25;color:#fff4d4}
 
 .trash-error p{margin:4px 0}.trash-blocker-link{border:0;background:transparent;color:#365f86;padding:2px 0;cursor:pointer;text-align:left;text-decoration:underline}[data-theme=dark] .trash-blocker-link{color:#b6d9fb}
+
+.tree-row .tree-disclosure,.tree-row .tree-leaf{width:28px;flex:0 0 28px;text-align:center}.tree-row .tree-disclosure{padding:8px 0}

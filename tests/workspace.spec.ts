@@ -380,3 +380,8 @@ test('blocked permanent deletion links to the document that references it',async
 test('unhandled file drops do not navigate the app',async({page})=>{
  await page.goto('/');const result=await page.locator('main').evaluate(el=>{const data=new DataTransfer();data.items.add(new File(['test'],'test.txt',{type:'text/plain'}));return ['dragover','drop'].map(type=>{const event=new DragEvent(type,{dataTransfer:data,bubbles:true,cancelable:true});el.dispatchEvent(event);return event.defaultPrevented})});expect(result).toEqual([true,true]);await expect(page.getByRole('button',{name:'工作台',exact:true})).toBeVisible()
 })
+
+
+test('tree titles align for branch and leaf documents at the same depth',async({page})=>{
+ await page.goto('/');const row=(name:string)=>page.locator('.tree-row').filter({has:page.getByRole('button',{name,exact:true})});const parent=row('交通工程'),leaf=row('欢迎使用 Nexus');const x=async(name:string)=>row(name).locator('.tree-title').evaluate(el=>el.getBoundingClientRect().left);await expect(parent.locator('.tree-disclosure')).toBeVisible();await expect(leaf.locator('.tree-leaf')).toBeVisible();expect(Math.abs(await x('交通工程')-await x('欢迎使用 Nexus'))).toBeLessThan(1);const branch=row('路网拓扑与最短路径');await branch.hover();await branch.getByRole('button',{name:'新建 路网拓扑与最短路径 的子文档'}).click();await expect(page.getByLabel('文档标题')).toHaveValue('未命名');await page.getByLabel('文档标题').fill('对齐子节点');await expect(branch.locator('.tree-disclosure')).toBeVisible();expect(Math.abs(await x('路网拓扑与最短路径')-await x('交通流理论'))).toBeLessThan(1);await branch.locator('.tree-disclosure').click();expect(Math.abs(await x('路网拓扑与最短路径')-await x('交通流理论'))).toBeLessThan(1)
+})
