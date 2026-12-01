@@ -7,6 +7,7 @@ import { SuggestionMenu, SyntaxHighlightingExtension } from '@blocknote/core/ext
 import { detectPastedLanguage } from './codeBlock'
 import { installCodeIndentation } from './codeIndentation'
 import { installCodeBoundary } from './codeBoundary'
+import { installEmptyParagraphFocus } from './emptyParagraphFocus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems, FormattingToolbarController, FormattingToolbar, BasicTextStyleButton, getFormattingToolbarItems, type FormattingToolbarProps } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
@@ -64,6 +65,7 @@ export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:
   useEffect(()=>installFormattingSelectionGuard(editor),[editor])
   useEffect(()=>installCodeIndentation(editor),[editor])
   useEffect(()=>installCodeBoundary(editor),[editor])
+  useEffect(()=>installEmptyParagraphFocus(editor),[editor])
   useEffect(()=>{const view=editor.prosemirrorView;const onKeyDown=(event:KeyboardEvent)=>{if(event.target instanceof Element && event.target.closest('select,button,input,textarea'))return;if(event.key!=='ArrowDown'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.isComposing||view.composing||editor.getExtension(SuggestionMenu)?.shown())return;const selection=view.state.selection;if(!(selection instanceof TextSelection)||!selection.empty||!selection.$head.sameParent(Selection.atEnd(view.state.doc).$head)||!view.endOfTextblock('down'))return;if(!view.dom.querySelector('.bn-trailing-block'))return;const last=editor.document.at(-1);if(!last)return;let finalBlock=last;while(finalBlock.children.length)finalBlock=finalBlock.children[finalBlock.children.length-1];if(editor.getTextCursorPosition().block.id!==finalBlock.id)return;event.preventDefault();event.stopPropagation();editor.transact(tr=>{const [block]=editor.insertBlocks([{type:'paragraph'}],last,'after');editor.setTextCursorPosition(block,'start');tr.scrollIntoView()});view.focus()};view.dom.addEventListener('keydown',onKeyDown,true);return()=>view.dom.removeEventListener('keydown',onKeyDown,true)},[editor])
   const [status,setStatus]=useState<SaveState>('已保存')
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))

@@ -8,7 +8,7 @@ export function installCodeBoundary(editor:typeof editorSchema.BlockNoteEditor):
  const view=editor.prosemirrorView,owner=view.dom.ownerDocument
  let boundary:{id:string;doc:typeof view.state.doc;selection:TextSelection;marker:HTMLElement}|undefined
  const clear=()=>{if(!boundary)return;boundary.marker.remove();boundary=undefined;view.dom.classList.remove('nexus-code-boundary-active')}
- const position=()=>{if(!boundary)return;const block=view.dom.querySelector<HTMLElement>(`[data-node-type="blockOuter"][data-id="${CSS.escape(boundary.id)}"] > [data-node-type="blockContainer"] > [data-content-type="codeBlock"]`);if(!block){clear();return}const rect=block.getBoundingClientRect(),container=view.dom.closest('main')?.getBoundingClientRect();const visible=!container || (rect.bottom>container.top && rect.bottom<container.bottom);boundary.marker.hidden=!visible;boundary.marker.style.left=`${rect.right-7}px`;boundary.marker.style.top=`${rect.bottom-21}px`}
+ const position=()=>{if(!boundary)return;const block=view.dom.querySelector<HTMLElement>(`[data-node-type="blockOuter"][data-id="${CSS.escape(boundary.id)}"] > [data-node-type="blockContainer"] > [data-content-type="codeBlock"]`);if(!block){clear();return}const rect=block.getBoundingClientRect(),container=view.dom.closest('main')?.getBoundingClientRect();const visible=!container || (rect.bottom>container.top && rect.bottom<container.bottom);boundary.marker.hidden=!visible;boundary.marker.style.left=`${rect.right+3}px`;boundary.marker.style.top=`${rect.bottom-16}px`}
  const onKeyDown=(event:KeyboardEvent)=>{
   if(event.isComposing || view.composing || !(event.target instanceof Element) || event.target.closest('input,textarea,select,button')){clear();return}
   if(boundary){
