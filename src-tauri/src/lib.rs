@@ -2,6 +2,8 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use serde_json::{json, Value};
 use tauri::Manager;
 use std::{collections::{HashSet,BTreeSet}, time::Duration};
+mod storage_move;
+static STORAGE_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
     v.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing {key}"))
@@ -78,6 +80,7 @@ fn open_database(path:&std::path::Path,configured:bool)->Result<Connection,Strin
 fn db_path(app:&tauri::AppHandle)->Result<(std::path::PathBuf,bool),String>{let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|format!("无法确定程序位置：{e}"))?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?;database_location(&dir,exe_dir)}
 #[tauri::command]
 fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value,String>{
+    let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;
     let (path,configured)=db_path(&app)?;if operation=="location" {return Ok(json!(path.to_string_lossy()))}
     let mut conn=open_database(&path,configured)?;
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
@@ -122,7 +125,7 @@ fn acquire_instance(name:&str)->Result<Option<InstanceGuard>,String>{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
  let _instance=match acquire_instance("Local\\Nexus.App.Workspace.v1"){Ok(Some(g))=>g,Ok(None)=>{let title:Vec<u16>="Nexus".encode_utf16().chain(std::iter::once(0)).collect();let msg:Vec<u16>="Nexus 已经在运行。".encode_utf16().chain(std::iter::once(0)).collect();unsafe{windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0)};return},Err(e)=>{eprintln!("无法创建单实例锁：{e}");return}};
- tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export]).run(tauri::generate_context!()).expect("error running Nexus");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export,storage_move::choose_data_directory,storage_move::move_data_directory]).run(tauri::generate_context!()).expect("error running Nexus");
 }
 
 #[tauri::command]

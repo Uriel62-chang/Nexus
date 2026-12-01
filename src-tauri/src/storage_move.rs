@@ -1,0 +1,85 @@
+use super::{database_location, open_database, STORAGE_LOCK};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde_json::json;
+use std::{ffi::OsStr, io::Write, os::windows::ffi::OsStrExt, path::{Path,PathBuf}, time::Duration};
+use tauri::Manager;
+use windows_sys::Win32::Storage::FileSystem::{MoveFileW,MoveFileExW,MOVEFILE_REPLACE_EXISTING,MOVEFILE_WRITE_THROUGH};
+
+fn wide(path:&OsStr)->Vec<u16>{path.encode_wide().chain(std::iter::once(0)).collect()}
+fn move_new(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}Ok(())}
+fn replace_config(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}Ok(())}
+struct TempFile(PathBuf);
+impl Drop for TempFile{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+fn reserve(dir:&Path,kind:&str)->Result<(TempFile,std::fs::File),String>{
+ let path=dir.join(format!(".nexus-{kind}-{}",uuid::Uuid::new_v4()));
+ let file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|format!("无法在 {} 创建临时文件：{e}",dir.display()))?;Ok((TempFile(path),file))
+}
+fn verify_database(conn:&Connection)->Result<(),String>{let result:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0)).map_err(|e|format!("数据库校验失败：{e}"))?;if result!="ok"{return Err(format!("数据库完整性检查失败：{result}"))}Ok(())}
+fn config_target(app_dir:&Path,exe_dir:&Path)->Result<PathBuf,String>{
+ let portable=exe_dir.join("storage-location.json");
+ match portable.try_exists(){Ok(true)=>return Ok(portable),Err(e)=>return Err(format!("无法检查数据位置配置：{e}")),_=>{}}
+ std::fs::create_dir_all(app_dir).map_err(|e|format!("无法访问配置目录：{e}"))?;Ok(app_dir.join("storage-location.json"))
+}
+fn migrate(source:&Path,config:&Path,destination_dir:&Path)->Result<PathBuf,String>{migrate_with_hook(source,config,destination_dir,||Ok(()))}
+fn migrate_with_hook(source:&Path,config:&Path,destination_dir:&Path,on_snapshot:impl FnOnce()->Result<(),String>)->Result<PathBuf,String>{
+ if !destination_dir.is_absolute() || !destination_dir.is_dir(){return Err("请选择有效的绝对目录".into())}
+ let destination=destination_dir.join("nexus.sqlite3");
+ let source_real=std::fs::canonicalize(source).map_err(|e|format!("无法访问原数据库：{e}"))?;
+ if destination.try_exists().map_err(|e|e.to_string())? {let dest_real=std::fs::canonicalize(&destination).map_err(|e|e.to_string())?;if dest_real==source_real{return Ok(source.to_path_buf())}return Err("目标目录已存在 nexus.sqlite3，请选择其他目录；现有文件未被覆盖。".into())}
+ let config_dir=config.parent().ok_or("数据位置配置目录无效")?;
+ let (config_temp,mut config_file)=reserve(config_dir,"storage-config")?;
+ let content=serde_json::to_vec(&json!({"databasePath":destination.to_str().ok_or("目标路径包含无效字符")?})).map_err(|e|e.to_string())?;
+ config_file.write_all(&content).and_then(|_|config_file.sync_all()).map_err(|e|format!("无法写入数据位置配置：{e}"))?;drop(config_file);
+ let (snapshot_temp,snapshot_file)=reserve(destination_dir,"storage-copy")?;drop(snapshot_file);
+ let mut original=open_database(source,true)?;original.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;verify_database(&original)?;
+ let version_before:i64=original.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(|e|e.to_string())?;
+ original.execute("VACUUM INTO ?1",params![snapshot_temp.0.to_str().ok_or("目标路径包含无效字符")?]).map_err(|e|format!("复制数据库失败：{e}"))?;
+ on_snapshot()?;
+ let source_guard=original.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|format!("无法锁定原数据库：{e}"))?;
+ let version_after:i64=source_guard.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(|e|e.to_string())?;
+ if version_before!=version_after{return Err("复制期间原数据库发生变化，请重试；原数据未更改。".into())}
+ let copy=Connection::open_with_flags(&snapshot_temp.0,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e|format!("无法验证数据库副本：{e}"))?;verify_database(&copy)?;
+ let old_version:i64=source_guard.pragma_query_value(None,"user_version",|r|r.get(0)).map_err(|e|e.to_string())?;
+ let new_version:i64=copy.pragma_query_value(None,"user_version",|r|r.get(0)).map_err(|e|e.to_string())?;
+ if old_version!=new_version{return Err("数据库副本版本不一致，已取消切换。".into())}
+ for table in ["documents","literature","settings"] {let sql=format!("SELECT count(*) FROM {table}");let a:i64=source_guard.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;let b:i64=copy.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;if a!=b{return Err("数据库副本记录数量不一致，已取消切换。".into())}}
+ drop(copy);std::fs::OpenOptions::new().write(true).open(&snapshot_temp.0).and_then(|f|f.sync_all()).map_err(|e|format!("无法保存数据库副本：{e}"))?;
+ move_new(&snapshot_temp.0,&destination)?;
+ if let Err(e)=replace_config(&config_temp.0,config){return Err(format!("{e}。新副本保留于 {}，原数据位置未变。",destination.display()))}
+ drop(source_guard);Ok(destination)
+}
+fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
+
+#[tauri::command]
+pub async fn choose_data_directory(app:tauri::AppHandle,english:bool)->Result<Option<String>,String>{
+ let owner=app.get_webview_window("main").and_then(|window|window.hwnd().ok()).map(|h|h.0 as isize).unwrap_or(0);
+ tauri::async_runtime::spawn_blocking(move||std::thread::spawn(move||choose_folder(owner,english)).join().map_err(|_|"目录选择线程异常".to_string())?).await.map_err(|e|e.to_string())?
+}
+fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
+ use windows_sys::Win32::{System::Com::{CoInitializeEx,CoTaskMemFree,CoUninitialize,COINIT_APARTMENTTHREADED},UI::Shell::{BROWSEINFOW,SHBrowseForFolderW,SHGetPathFromIDListEx,BIF_RETURNONLYFSDIRS,BIF_NEWDIALOGSTYLE,BIF_EDITBOX}};
+ let status=unsafe{CoInitializeEx(std::ptr::null(),COINIT_APARTMENTTHREADED as u32)};if status<0{return Err(format!("无法初始化目录选择器：{status:#x}"))}
+ struct ComGuard;impl Drop for ComGuard{fn drop(&mut self){unsafe{CoUninitialize()}}}let _guard=ComGuard;
+ let title:Vec<u16>=if english{"Choose a folder for Nexus data"}else{"选择 Nexus 数据存储目录"}.encode_utf16().chain(std::iter::once(0)).collect();
+ let mut info=BROWSEINFOW::default();info.hwndOwner=owner as _;info.lpszTitle=title.as_ptr();info.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE|BIF_EDITBOX;
+ let pidl=unsafe{SHBrowseForFolderW(&info)};if pidl.is_null(){return Ok(None)}let mut buffer=vec![0u16;32768];let ok=unsafe{SHGetPathFromIDListEx(pidl,buffer.as_mut_ptr(),buffer.len() as u32,0)};unsafe{CoTaskMemFree(pidl.cast())};if ok==0{return Err("无法读取所选目录".into())}let len=buffer.iter().position(|&c|c==0).ok_or("目录路径过长")?;String::from_utf16(&buffer[..len]).map(Some).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub async fn move_data_directory(app:tauri::AppHandle,directory:String)->Result<String,String>{
+ tauri::async_runtime::spawn_blocking(move||{
+  let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let (source,_)=database_location(&app_dir,&exe_dir)?;let config=config_target(&app_dir,&exe_dir)?;migrate(&source,&config,Path::new(&directory)).map(|path|path.to_string_lossy().into_owned())
+ }).await.map_err(|e|e.to_string())?
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ struct Fixture{root:PathBuf,source:PathBuf,config:PathBuf,destination:PathBuf}
+ impl Fixture{fn new()->Self{let root=std::env::temp_dir().join(format!("nexus-move-test-{}",uuid::Uuid::new_v4()));let old=root.join("old");let dest=root.join("dest");std::fs::create_dir_all(&old).unwrap();std::fs::create_dir_all(&dest).unwrap();let source=old.join("nexus.sqlite3");let config=root.join("storage-location.json");let c=Connection::open(&source).unwrap();c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=2; CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO documents VALUES('a','document data'); INSERT INTO literature VALUES('p','literature data'); INSERT INTO settings VALUES('theme','dark');").unwrap();drop(c);std::fs::write(&config,serde_json::to_vec(&json!({"databasePath":source})).unwrap()).unwrap();Self{root,source,config,destination:dest}}}
+ impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.root);}}
+ #[test] fn move_preserves_data_settings_and_original(){let f=Fixture::new();let dest=migrate(&f.source,&f.config,&f.destination).unwrap();assert!(f.source.exists());assert_eq!(dest,f.destination.join("nexus.sqlite3"));let c=Connection::open(&dest).unwrap();for (table,field,expected) in [("documents","data","document data"),("literature","data","literature data"),("settings","value","dark")]{let actual:String=c.query_row(&format!("SELECT {field} FROM {table}"),[],|r|r.get(0)).unwrap();assert_eq!(actual,expected)}assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),2);drop(c);let config:serde_json::Value=serde_json::from_slice(&std::fs::read(&f.config).unwrap()).unwrap();assert_eq!(config["databasePath"],dest.to_str().unwrap());let original=Connection::open(&f.source).unwrap();assert_eq!(original.query_row("SELECT data FROM documents",[],|r|r.get::<_,String>(0)).unwrap(),"document data");}
+ #[test] fn refuses_existing_database_without_touching_either_file(){let f=Fixture::new();let dest=f.destination.join("nexus.sqlite3");std::fs::write(&dest,b"existing unrelated file").unwrap();let before=std::fs::read(&f.config).unwrap();assert!(migrate(&f.source,&f.config,&f.destination).is_err());assert_eq!(std::fs::read(&dest).unwrap(),b"existing unrelated file");assert_eq!(std::fs::read(&f.config).unwrap(),before);assert!(f.source.exists());}
+ #[test] fn same_directory_is_a_noop(){let f=Fixture::new();let before=std::fs::read(&f.config).unwrap();assert_eq!(migrate(&f.source,&f.config,f.source.parent().unwrap()).unwrap(),f.source);assert_eq!(std::fs::read(&f.config).unwrap(),before);}
+ #[test] fn concurrent_writer_aborts_before_switch(){let f=Fixture::new();let before=std::fs::read(&f.config).unwrap();let r=migrate_with_hook(&f.source,&f.config,&f.destination,||{let c=Connection::open(&f.source).unwrap();c.execute("INSERT INTO documents VALUES('new','concurrent')",[]).unwrap();Ok(())});assert!(r.is_err());assert!(!f.destination.join("nexus.sqlite3").exists());assert_eq!(std::fs::read(&f.config).unwrap(),before);let c=Connection::open(&f.source).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM documents",[],|r|r.get::<_,i64>(0)).unwrap(),2);}
+ #[test] fn failed_config_replace_keeps_old_database_and_new_copy(){let f=Fixture::new();let invalid=f.root.join("config-is-a-directory");std::fs::create_dir(&invalid).unwrap();let before=std::fs::read(&f.config).unwrap();let error=migrate(&f.source,&invalid,&f.destination).unwrap_err();assert!(error.contains("原数据位置未变"));assert!(f.destination.join("nexus.sqlite3").exists());assert_eq!(std::fs::read(&f.config).unwrap(),before);let c=Connection::open(&f.source).unwrap();assert_eq!(c.query_row("SELECT data FROM documents",[],|r|r.get::<_,String>(0)).unwrap(),"document data");}
+ #[test] fn unwritable_or_invalid_config_does_not_switch(){let f=Fixture::new();let bad=f.root.join("missing").join("storage-location.json");assert!(migrate(&f.source,&bad,&f.destination).is_err());assert!(!f.destination.join("nexus.sqlite3").exists());assert!(f.source.exists());}
+}
