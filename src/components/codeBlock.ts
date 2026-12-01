@@ -10,8 +10,13 @@ export const codeBlock={...base,implementation:{...base.implementation,meta:{...
  const supportedLanguages=language in codeLanguages?codeLanguages:{...codeLanguages,[language]:{name:language}}
  const render=createCodeBlockSpec({supportedLanguages}).implementation.render!
  const result=Reflect.apply(render,this,[block,editor])
- result.dom.querySelector('select')?.setAttribute('aria-label','代码语言 / Code language')
- return result
+ const select=result.dom.querySelector('select')
+ select?.setAttribute('aria-label','代码语言 / Code language')
+ // Prevent ProseMirror from reclaiming focus before the native menu opens.
+ const stopMouseDown=(event:MouseEvent)=>event.stopPropagation()
+ select?.addEventListener('mousedown',stopMouseDown)
+ const destroy=result.destroy
+ return {...result,destroy:()=>{select?.removeEventListener('mousedown',stopMouseDown);destroy?.()}}
 }}}
 
 export function detectPastedLanguage(text:string):Promise<string|undefined>{
