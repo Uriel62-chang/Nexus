@@ -111,3 +111,9 @@
 [data-theme="dark"] .nexus-code-boundary-marker{background:#d0dae4}
 @keyframes nexus-boundary-blink{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.nexus-code-boundary-marker{animation:none}}
+
+/* Match the literature search field to its neighboring controls. */
+.actions .literature-search{width:240px;max-width:100%;min-width:0;padding:6px 10px;border:1px solid #e3e7eb;border-radius:5px;background:#fff;color:#232a34}
+.actions .literature-search::placeholder{color:#8995a2;opacity:1}
+[data-theme="dark"] .actions .literature-search{background:#293441;border-color:#425162;color:#e6ebf1}
+[data-theme="dark"] .actions .literature-search::placeholder{color:#a4b2c1}
