@@ -1,6 +1,6 @@
 import { seedLiterature, validLiterature, type Literature } from './literature'
 import { isTauri, invoke } from '@tauri-apps/api/core'
-import { db, init as webInit, save as webSave, move as webMove, trash as webTrash, restore as webRestore, purgeDocuments as webPurge, seedDocuments, type Doc } from './db'
+import { db, init as webInit, save as webSave, move as webMove, relocate as webRelocate, type DropPlacement, trash as webTrash, restore as webRestore, purgeDocuments as webPurge, seedDocuments, type Doc } from './db'
 const native=isTauri()
 const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('repository',{operation,payload})
 export const desktop=native
@@ -15,6 +15,7 @@ export const setSetting=async(key:string,value:string)=>{if(native)await call('s
 export const deleteSetting=async(key:string)=>{if(native)await call('delete_setting',{key});else await db.settings.delete(key)}
 export const save=(id:string,revision:number,body:unknown[],text:string):Promise<Doc>=>native?call('save',{id,revision,body,text}):webSave(id,revision,body,text)
 export const move=(id:string,parentId:string|null):Promise<void>=>native?call('move',{id,parentId}):webMove(id,parentId)
+export const relocate=(id:string,targetId:string,placement:DropPlacement):Promise<void>=>native?call('relocate',{id,targetId,placement}):webRelocate(id,targetId,placement)
 export const trash=(id:string):Promise<void>=>native?call('trash',{id}):webTrash(id)
 export const restore=(id:string):Promise<void>=>native?call('restore',{id}):webRestore(id)
 export const purgeDocuments=(ids:string[]):Promise<void>=>native?call('purge_documents',{ids}):webPurge(ids)
