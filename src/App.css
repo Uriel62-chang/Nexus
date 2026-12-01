@@ -47,3 +47,5 @@
 .trash-error p{margin:4px 0}.trash-blocker-link{border:0;background:transparent;color:#365f86;padding:2px 0;cursor:pointer;text-align:left;text-decoration:underline}[data-theme=dark] .trash-blocker-link{color:#b6d9fb}
 
 .tree-row .tree-disclosure,.tree-row .tree-leaf{width:28px;flex:0 0 28px;text-align:center}.tree-row .tree-disclosure{padding:8px 0}
+
+.bn-editor .bn-trailing-block{min-height:2em;cursor:text}

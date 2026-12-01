@@ -1,7 +1,9 @@
 import { zh, en } from '@blocknote/core/locales'
 import { usePreferences, useTranslation, localizeError } from '../i18n'
 import { closeHistory } from 'prosemirror-history'
+import { Selection, TextSelection } from 'prosemirror-state'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
+import { SuggestionMenu } from '@blocknote/core/extensions'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems, FormattingToolbarController, FormattingToolbar, BasicTextStyleButton, getFormattingToolbarItems, type FormattingToolbarProps } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
@@ -51,6 +53,7 @@ export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:
     return text?.startsWith('$$') ? defaultPasteHandler({plainTextAsMarkdown:false}) : defaultPasteHandler()
   },initialContent:doc.body.length ? doc.body as never : undefined,uploadFile:(file:File)=>{const task=localImageData(file).then(data=>{setUploadError('');return data},e=>{setUploadError(localizeError(language,e));throw e});uploads.current.add(task);setUploading(uploads.current.size);void task.then(()=>{uploads.current.delete(task);setUploading(uploads.current.size)},()=>{uploads.current.delete(task);setUploading(uploads.current.size)});return task}})
   useEffect(()=>installFormattingSelectionGuard(editor),[editor])
+  useEffect(()=>{const view=editor.prosemirrorView;const onKeyDown=(event:KeyboardEvent)=>{if(event.key!=='ArrowDown'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.isComposing||view.composing||editor.getExtension(SuggestionMenu)?.shown())return;const selection=view.state.selection;if(!(selection instanceof TextSelection)||!selection.empty||!selection.$head.sameParent(Selection.atEnd(view.state.doc).$head)||!view.endOfTextblock('down'))return;if(!view.dom.querySelector('.bn-trailing-block'))return;const last=editor.document.at(-1);if(!last)return;let finalBlock=last;while(finalBlock.children.length)finalBlock=finalBlock.children[finalBlock.children.length-1];if(editor.getTextCursorPosition().block.id!==finalBlock.id)return;event.preventDefault();event.stopPropagation();editor.transact(tr=>{const [block]=editor.insertBlocks([{type:'paragraph'}],last,'after');editor.setTextCursorPosition(block,'start');tr.scrollIntoView()});view.focus()};view.dom.addEventListener('keydown',onKeyDown,true);return()=>view.dom.removeEventListener('keydown',onKeyDown,true)},[editor])
   const [status,setStatus]=useState<SaveState>('已保存')
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))
   const flush=useCallback(async()=>{let waited=false;while(uploads.current.size){waited=true;await Promise.allSettled([...uploads.current])}if(waited)await new Promise<void>(resolve=>setTimeout(resolve,0));return queue.flush()},[queue])
