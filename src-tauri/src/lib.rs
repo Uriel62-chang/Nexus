@@ -125,7 +125,7 @@ fn acquire_instance(name:&str)->Result<Option<InstanceGuard>,String>{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
  let _instance=match acquire_instance("Local\\Nexus.App.Workspace.v1"){Ok(Some(g))=>g,Ok(None)=>{let title:Vec<u16>="Nexus".encode_utf16().chain(std::iter::once(0)).collect();let msg:Vec<u16>="Nexus 已经在运行。".encode_utf16().chain(std::iter::once(0)).collect();unsafe{windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0)};return},Err(e)=>{eprintln!("无法创建单实例锁：{e}");return}};
- tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export,storage_move::choose_data_directory,storage_move::move_data_directory]).run(tauri::generate_context!()).expect("error running Nexus");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export,storage_move::choose_data_directory,storage_move::move_data_directory,storage_move::connect_existing_database]).run(tauri::generate_context!()).expect("error running Nexus");
 }
 
 #[tauri::command]

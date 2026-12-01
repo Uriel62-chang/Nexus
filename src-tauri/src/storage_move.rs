@@ -48,6 +48,23 @@ fn migrate_with_hook(source:&Path,config:&Path,destination_dir:&Path,on_snapshot
  if let Err(e)=replace_config(&config_temp.0,config){return Err(format!("{e}。新副本保留于 {}，原数据位置未变。",destination.display()))}
  drop(source_guard);Ok(destination)
 }
+fn connect_existing(config:&Path,directory:&Path)->Result<PathBuf,String>{
+ if !directory.is_absolute() || !directory.is_dir(){return Err("请选择有效的绝对目录".into())}
+ let path=directory.join("nexus.sqlite3");
+ let conn=Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e|format!("无法打开所选数据库：{e}"))?;
+ verify_database(&conn)?;
+ let version:i64=conn.pragma_query_value(None,"user_version",|r|r.get(0)).map_err(|e|e.to_string())?;
+ if !(1..=2).contains(&version){return Err("不支持的数据库版本".into())}
+ for sql in ["SELECT id,data FROM documents LIMIT 0","SELECT id,data FROM literature LIMIT 0","SELECT key,value FROM settings LIMIT 0"] {conn.prepare(sql).map_err(|e|format!("数据库结构无效：{e}"))?;}
+ let (temp,mut file)=reserve(config.parent().ok_or("数据位置配置目录无效")?,"storage-config")?;
+ let content=serde_json::to_vec(&json!({"databasePath":path.to_str().ok_or("目标路径包含无效字符")?})).map_err(|e|e.to_string())?;
+ file.write_all(&content).and_then(|_|file.sync_all()).map_err(|e|format!("无法写入数据位置配置：{e}"))?;drop(file);
+ replace_config(&temp.0,config)?;Ok(path)
+}
+#[tauri::command]
+pub async fn connect_existing_database(app:tauri::AppHandle,directory:String)->Result<String,String>{
+ tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;connect_existing(&config,Path::new(&directory)).map(|p|p.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
+}
 fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
 
 #[tauri::command]
@@ -76,6 +93,9 @@ mod tests{
  struct Fixture{root:PathBuf,source:PathBuf,config:PathBuf,destination:PathBuf}
  impl Fixture{fn new()->Self{let root=std::env::temp_dir().join(format!("nexus-move-test-{}",uuid::Uuid::new_v4()));let old=root.join("old");let dest=root.join("dest");std::fs::create_dir_all(&old).unwrap();std::fs::create_dir_all(&dest).unwrap();let source=old.join("nexus.sqlite3");let config=root.join("storage-location.json");let c=Connection::open(&source).unwrap();c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=2; CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO documents VALUES('a','document data'); INSERT INTO literature VALUES('p','literature data'); INSERT INTO settings VALUES('theme','dark');").unwrap();drop(c);std::fs::write(&config,serde_json::to_vec(&json!({"databasePath":source})).unwrap()).unwrap();Self{root,source,config,destination:dest}}}
  impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.root);}}
+ #[test] fn connect_existing_preserves_database_and_recovers_missing_source(){let f=Fixture::new();let target=f.destination.join("nexus.sqlite3");std::fs::copy(&f.source,&target).unwrap();let before=std::fs::read(&target).unwrap();std::fs::remove_file(&f.source).unwrap();assert_eq!(connect_existing(&f.config,&f.destination).unwrap(),target);assert_eq!(std::fs::read(&target).unwrap(),before);let config:serde_json::Value=serde_json::from_slice(&std::fs::read(&f.config).unwrap()).unwrap();assert_eq!(config["databasePath"],target.to_str().unwrap());}
+ #[test] fn connect_invalid_database_does_not_switch(){let f=Fixture::new();let before=std::fs::read(&f.config).unwrap();assert!(connect_existing(&f.config,&f.destination).is_err());let target=f.destination.join("nexus.sqlite3");std::fs::write(&target,b"invalid").unwrap();assert!(connect_existing(&f.config,&f.destination).is_err());assert_eq!(std::fs::read(&f.config).unwrap(),before);std::fs::remove_file(&target).unwrap();let c=Connection::open(&target).unwrap();c.execute_batch("PRAGMA user_version=2; CREATE TABLE documents(id TEXT,data TEXT)").unwrap();drop(c);assert!(connect_existing(&f.config,&f.destination).is_err());assert_eq!(std::fs::read(&f.config).unwrap(),before);}
+ #[test] fn connect_rejects_future_version_and_config_failure(){let f=Fixture::new();let target=f.destination.join("nexus.sqlite3");std::fs::copy(&f.source,&target).unwrap();let c=Connection::open(&target).unwrap();c.execute_batch("PRAGMA user_version=3").unwrap();drop(c);let before=std::fs::read(&f.config).unwrap();assert!(connect_existing(&f.config,&f.destination).is_err());assert_eq!(std::fs::read(&f.config).unwrap(),before);let c=Connection::open(&target).unwrap();c.execute_batch("PRAGMA user_version=2").unwrap();drop(c);let contents=std::fs::read(&target).unwrap();assert!(connect_existing(&f.root.join("missing/config"),&f.destination).is_err());assert_eq!(std::fs::read(&target).unwrap(),contents);}
  #[test] fn move_preserves_data_settings_and_original(){let f=Fixture::new();let dest=migrate(&f.source,&f.config,&f.destination).unwrap();assert!(f.source.exists());assert_eq!(dest,f.destination.join("nexus.sqlite3"));let c=Connection::open(&dest).unwrap();for (table,field,expected) in [("documents","data","document data"),("literature","data","literature data"),("settings","value","dark")]{let actual:String=c.query_row(&format!("SELECT {field} FROM {table}"),[],|r|r.get(0)).unwrap();assert_eq!(actual,expected)}assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,i64>(0)).unwrap(),2);drop(c);let config:serde_json::Value=serde_json::from_slice(&std::fs::read(&f.config).unwrap()).unwrap();assert_eq!(config["databasePath"],dest.to_str().unwrap());let original=Connection::open(&f.source).unwrap();assert_eq!(original.query_row("SELECT data FROM documents",[],|r|r.get::<_,String>(0)).unwrap(),"document data");}
  #[test] fn refuses_existing_database_without_touching_either_file(){let f=Fixture::new();let dest=f.destination.join("nexus.sqlite3");std::fs::write(&dest,b"existing unrelated file").unwrap();let before=std::fs::read(&f.config).unwrap();assert!(migrate(&f.source,&f.config,&f.destination).is_err());assert_eq!(std::fs::read(&dest).unwrap(),b"existing unrelated file");assert_eq!(std::fs::read(&f.config).unwrap(),before);assert!(f.source.exists());}
  #[test] fn same_directory_is_a_noop(){let f=Fixture::new();let before=std::fs::read(&f.config).unwrap();assert_eq!(migrate(&f.source,&f.config,f.source.parent().unwrap()).unwrap(),f.source);assert_eq!(std::fs::read(&f.config).unwrap(),before);}

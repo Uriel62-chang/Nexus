@@ -544,3 +544,29 @@ test('desktop storage chooser handles cancel, migration and errors',async({page}
   w.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
  });await page.goto('/');await page.getByRole('button',{name:'设置',exact:true}).click();const section=page.locator('.settings-data'),button=section.getByRole('button',{name:'更改目录'});await expect(section).toContainText('D:\\Original\\nexus.sqlite3');await button.click();await expect(section).toContainText('D:\\Original\\nexus.sqlite3');expect(await page.evaluate(()=>(window as unknown as {storageTest:{moves:number}}).storageTest.moves)).toBe(0);await page.evaluate(()=>{(window as unknown as {storageTest:{choice:string}}).storageTest.choice='E:\\NexusData'});await button.click();await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3');await expect(section.getByRole('status')).toContainText('原数据库保留');await page.evaluate(()=>{const state=(window as unknown as {storageTest:{choice:string;failure:boolean}}).storageTest;state.choice='E:\\Existing';state.failure=true});await button.click();await expect(page.getByRole('alert')).toContainText('目标目录已存在 nexus.sqlite3');await expect(section).toContainText('E:\\NexusData\\nexus.sqlite3')
 })
+
+test('desktop reconnects an existing database after the configured directory disappears',async({page})=>{
+ await page.addInitScript(()=>{
+  const w=window as unknown as {isTauri:boolean;__TAURI_INTERNALS__:unknown;__TAURI_EVENT_PLUGIN_INTERNALS__:unknown}
+  w.isTauri=true
+  w.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},transformCallback:()=>1,unregisterCallback:()=>{},invoke:async(cmd:string,args:{operation?:string;directory?:string})=>{
+   if(cmd==='choose_data_directory')return 'D:\\Nexus\\data'
+   if(cmd==='connect_existing_database'){sessionStorage.setItem('reconnected',args.directory??'');return args.directory+'\\nexus.sqlite3'}
+   if(cmd==='repository'){if(!sessionStorage.getItem('reconnected'))throw Error('D:\\tmp\\nexus.sqlite3 not found');if(args.operation==='location')return 'D:\\Nexus\\data\\nexus.sqlite3';if(args.operation==='list')return [];return null}
+   if(cmd==='plugin:event|listen')return 1
+   return null
+  }}
+  w.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}}
+ })
+ await page.goto('/')
+ await expect(page.getByRole('alert')).toContainText('无法打开本地数据库')
+ await page.getByRole('button',{name:'设置',exact:true}).click()
+ page.once('dialog',dialog=>dialog.dismiss())
+ await page.getByRole('button',{name:'连接已有数据库'}).click()
+ expect(await page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBeNull()
+ page.once('dialog',dialog=>dialog.accept())
+ await page.getByRole('button',{name:'连接已有数据库'}).click()
+ await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('reconnected'))).toBe('D:\\Nexus\\data')
+ await page.getByRole('button',{name:'设置',exact:true}).click()
+ await expect(page.locator('.settings-data')).toContainText('D:\\Nexus\\data\\nexus.sqlite3')
+})
