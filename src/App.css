@@ -58,8 +58,8 @@
 .bn-root[data-color-scheme="light"] .bn-block-content[data-content-type="codeBlock"] .shiki{color:var(--shiki-light)}
 
 /* Code block header and editable source retain separate, subtle surfaces. */
-.bn-editor .bn-block-content[data-content-type="codeBlock"]{display:block;overflow:hidden}
-.bn-editor .bn-block-content[data-content-type="codeBlock"]>.nexus-code-header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:5px 12px;background:#e9edf1;border-bottom:1px solid #dfe4e9}
+.bn-editor .bn-block-content[data-content-type="codeBlock"]{display:block;overflow:hidden;padding:0}
+.bn-editor .bn-block-content[data-content-type="codeBlock"]>.nexus-code-header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;padding:5px 12px;background:#e9edf1;border-bottom:1px solid #dfe4e9;border-radius:8px 8px 0 0}
 .bn-editor .nexus-code-name{min-width:0;flex:1;width:100%;padding:6px 8px;border:0;border-radius:5px;outline:0;background:transparent;color:#303943;font:inherit;font-size:14px}
 .bn-editor .nexus-code-name::placeholder{color:#7a8794;opacity:1}
 .bn-editor .nexus-code-name:hover,.bn-editor .nexus-code-name:focus-visible{background:#dce3ea}
