@@ -228,3 +228,5 @@
 .folder-error{color:#b13c3c;font-size:13px}[data-theme=dark] .folder-error{color:#ef9d9d}
 
 .move-node-icon,.search-node-icon{width:15px;height:15px;flex:none;color:#8194a4}.search-node-icon{vertical-align:-3px;margin-right:6px}[data-theme=dark] .move-node-icon,[data-theme=dark] .search-node-icon{color:#a4b9c8}
+
+.new-node-menu button{display:flex;align-items:center;gap:9px}.new-node-menu svg{width:16px;height:16px;flex:none;color:#8194a4}
