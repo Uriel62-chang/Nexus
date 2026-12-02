@@ -1,0 +1,6 @@
+import { useTranslation } from '../i18n'
+type Kind='documents'|'literature'|'graph'
+export function EmptyState({kind}:{kind:Kind}){
+ const t=useTranslation(),text=kind==='documents'?['还没有文档','创建文档后，最近编辑的内容会显示在这里。']:kind==='literature'?['文献库为空','添加文献后，可以在这里整理阅读记录。']:['关系图为空','创建文档并添加引用后，可以在这里探索文档关系。']
+ return <div className={'empty-state empty-state-'+kind}><svg viewBox="0 0 96 96" fill="none" aria-hidden="true"><circle cx="48" cy="48" r="45" fill="currentColor" opacity=".08"/>{kind==='documents'?<><rect x="29" y="20" width="38" height="55" rx="4" stroke="currentColor" strokeWidth="3"/><path d="M38 35h20M38 44h20M38 53h15" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/></>:kind==='literature'?<><path d="M25 24h38a5 5 0 0 1 5 5v42H30a5 5 0 0 1-5-5zM30 63h38M35 34h23M35 43h18" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></>:<><path d="M33 36 49 27 65 40 51 65 30 60 33 36M33 36 51 65M49 27 51 65" stroke="currentColor" strokeWidth="2.5"/><circle cx="33" cy="36" r="5" fill="currentColor"/><circle cx="49" cy="27" r="5" fill="currentColor"/><circle cx="65" cy="40" r="5" fill="currentColor"/><circle cx="51" cy="65" r="5" fill="currentColor"/><circle cx="30" cy="60" r="5" fill="currentColor"/></>}</svg><h2>{t(text[0])}</h2><p>{t(text[1])}</p></div>
+}
