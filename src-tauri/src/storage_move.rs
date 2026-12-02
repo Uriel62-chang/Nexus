@@ -1,4 +1,4 @@
-use super::{all_docs, all_literature, database_location, open_database, validate_documents, validate_initialization_state, validate_literature, STORAGE_LOCK};
+use super::{all_docs, all_literature, database_location, open_database, record_last_location, validate_documents, validate_initialization_state, validate_literature, STORAGE_LOCK};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::json;
 use std::{ffi::OsStr, io::{Read,Write}, os::windows::{ffi::OsStrExt,fs::OpenOptionsExt,io::AsRawHandle}, path::{Path,PathBuf}, time::Duration};
@@ -8,7 +8,7 @@ use windows_sys::Win32::Storage::FileSystem::{MoveFileW,MoveFileExW,MOVEFILE_REP
 
 fn wide(path:&OsStr)->Vec<u16>{path.encode_wide().chain(std::iter::once(0)).collect()}
 fn move_new(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}Ok(())}
-fn replace_config(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}Ok(())}
+pub(crate) fn replace_config(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}Ok(())}
 struct TempFile(PathBuf);
 impl Drop for TempFile{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
 fn reserve(dir:&Path,kind:&str)->Result<(TempFile,std::fs::File),String>{
@@ -101,7 +101,7 @@ fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
 }
 #[tauri::command]
 pub async fn connect_existing_database(app:tauri::AppHandle,path:String)->Result<String,String>{
- tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;connect_existing(&config,Path::new(&path)).map(|p|p.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
+ tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;let path=connect_existing(&config,Path::new(&path))?;record_last_location(&app_dir,&path)?;Ok(path.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
 }
 fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
 
@@ -135,7 +135,7 @@ fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
 #[tauri::command]
 pub async fn move_data_directory(app:tauri::AppHandle,directory:String)->Result<String,String>{
  tauri::async_runtime::spawn_blocking(move||{
-  let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=None;let (app_dir,exe_dir)=app_dirs(&app)?;let (source,_)=database_location(&app_dir,&exe_dir)?;let config=config_target(&app_dir,&exe_dir)?;let path=migrate(&source,&config,Path::new(&directory))?;if std::fs::canonicalize(&source).map_err(|e|e.to_string())?!=std::fs::canonicalize(&path).map_err(|e|e.to_string())?{*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=Some((source,path.clone()));}Ok(path.to_string_lossy().into_owned())
+  let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=None;let (app_dir,exe_dir)=app_dirs(&app)?;let (source,_)=database_location(&app_dir,&exe_dir)?;let config=config_target(&app_dir,&exe_dir)?;let path=migrate(&source,&config,Path::new(&directory))?;record_last_location(&app_dir,&path)?;if std::fs::canonicalize(&source).map_err(|e|e.to_string())?!=std::fs::canonicalize(&path).map_err(|e|e.to_string())?{*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=Some((source,path.clone()));}Ok(path.to_string_lossy().into_owned())
  }).await.map_err(|e|e.to_string())?
 }
 

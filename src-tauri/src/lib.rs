@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use tauri::Manager;
-use std::{collections::{HashSet,BTreeSet}, time::Duration};
+use std::{collections::{HashMap,HashSet,BTreeSet}, io::Write, time::Duration};
 mod storage_move;
 static STORAGE_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
@@ -16,6 +16,13 @@ fn all_docs(conn:&Connection)->Result<Vec<Value>,String>{
  let mut stmt=conn.prepare("SELECT id,data FROM documents").map_err(|e|e.to_string())?;
  let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
  rows.map(|r|{let (id,raw)=r.map_err(|e|e.to_string())?;let value:Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;if value["id"].as_str()!=Some(id.as_str()){return Err("数据库记录 ID 不一致".into())}Ok(value)}).collect()
+}
+fn all_docs_meta(conn:&Connection)->Result<Vec<Value>,String>{
+ let mut stmt=conn.prepare("SELECT id,data FROM documents").map_err(|e|e.to_string())?;
+ let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|e|e.to_string())?;
+ let mut result=Vec::new();
+ for row in rows{let (id,raw)=row.map_err(|e|e.to_string())?;let mut value:Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;if value["id"].as_str()!=Some(id.as_str()){return Err("数据库记录 ID 不一致".into())}if !value["links"].is_array(){value["links"]=json!(references(&value["body"]))}value["body"]=json!([]);result.push(value)}
+ Ok(result)
 }
 
 fn write_doc(conn:&Connection, doc:&Value, insert:bool)->Result<(),String>{
@@ -39,6 +46,52 @@ fn validate_blocks(value:&Value,depth:usize)->Result<(),String>{
  Ok(())
 }
 fn is_folder(doc:&Value)->bool{doc.get("kind").and_then(Value::as_str)==Some("folder")}
+fn repair_document_relations(docs:&mut [Value])->Vec<String>{
+    let deleted:HashMap<String,bool>=docs.iter().filter_map(|d|d.get("id").and_then(Value::as_str).map(|id|(id.to_owned(),!d["deletedAt"].is_null()))).collect();
+    let mut repairs=Vec::new();
+    for doc in docs.iter_mut(){
+        if !doc["deletedAt"].is_null(){continue}
+        let title=doc.get("title").and_then(Value::as_str).unwrap_or("未命名").to_owned();
+        if doc.get("orphanedParentId").is_some_and(|value|!value.is_null()){
+            doc["orphanedParentId"]=Value::Null;
+            repairs.push(format!("已清除活跃文档“{title}”的旧父节点标记"));
+        }
+        if let Some(parent)=doc.get("parentId").and_then(Value::as_str).map(str::to_owned){
+            match deleted.get(&parent){
+                None=>{doc["parentId"]=Value::Null;doc["orphanedParentId"]=Value::Null;repairs.push(format!("已将“{title}”提升到顶层：父节点不存在"));}
+                Some(true)=>{doc["parentId"]=Value::Null;doc["orphanedParentId"]=Value::Null;repairs.push(format!("已将“{title}”提升到顶层：父节点已在回收站"));}
+                Some(false)=>{}
+            }
+        }
+    }
+    repairs
+}
+fn write_repair_report(conn:&Connection,repairs:&[String])->Result<(),String>{
+    if repairs.is_empty(){return Ok(())}
+    let details:Vec<&str>=repairs.iter().take(20).map(String::as_str).collect();
+    let value=json!({"count":repairs.len(),"at":timestamp(),"details":details});
+    let encoded=serde_json::to_string(&value).map_err(|e|e.to_string())?;
+    conn.execute("INSERT INTO settings(key,value) VALUES('data.repairReport',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[encoded]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn ensure_relation_repair_marker(conn:&Connection)->Result<(),String>{
+    conn.execute("INSERT INTO settings(key,value) VALUES('data.relationRepairVersion','1') ON CONFLICT(key) DO NOTHING",[]).map_err(|e|e.to_string())?;Ok(())
+}
+fn repair_stored_relations(conn:&Connection)->Result<(),String>{
+    let done:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='data.relationRepairVersion')",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if done{return Ok(())}
+    let mut docs=all_docs(conn)?;
+    let repairs=repair_document_relations(&mut docs);
+    if !repairs.is_empty(){for doc in &docs{write_doc(conn,doc,false)?}write_repair_report(conn,&repairs)?;}
+    ensure_relation_repair_marker(conn)
+}
+fn workspace_generation(conn:&Connection)->Result<u64,String>{
+    let value:Option<String>=conn.query_row("SELECT value FROM settings WHERE key='workspace.generation'",[],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    Ok(value.and_then(|v|v.parse::<u64>().ok()).filter(|v|*v>0).unwrap_or(1))
+}
+fn ensure_workspace_generation(conn:&Connection)->Result<(),String>{
+    conn.execute("INSERT INTO settings(key,value) VALUES('workspace.generation','1') ON CONFLICT(key) DO NOTHING",[]).map_err(|e|e.to_string())?;Ok(())
+}
 fn validate_documents(docs:&[Value])->Result<(),String>{
     let mut ids=HashSet::new();
     for d in docs {if d.get("kind").is_some_and(|v|!matches!(v.as_str(),Some("document"|"folder"))){return Err("节点类型无效".into())}if let Some(orphan)=d.get("orphanedParentId").filter(|v|!v.is_null()){let id=orphan.as_str().ok_or("原父节点字段无效")?;uuid::Uuid::parse_str(id).map_err(|e|e.to_string())?;if !d["parentId"].is_null()||d["deletedAt"].is_null(){return Err("原父节点字段无效".into())}}if is_folder(d)&&(!d["body"].as_array().is_some_and(|v|v.is_empty())||d["text"].as_str()!=Some("")){return Err("目录不能包含正文".into())}let id=str_field(d,"id")?;uuid::Uuid::parse_str(id).map_err(|e|e.to_string())?;if !ids.insert(id.to_owned()) {return Err("文档 ID 重复".into())}if !d["title"].is_string()||!d["body"].is_array()||!d["text"].is_string()||!d["favorite"].is_boolean()||!d["revision"].is_u64()||!d["order"].is_number(){return Err("文档字段无效".into())}for key in ["createdAt","updatedAt"]{chrono::DateTime::parse_from_rfc3339(str_field(d,key)?).map_err(|e|e.to_string())?;}for key in ["parentId","deletedAt","deletionBatch"]{if d.get(key).is_none()||(!d[key].is_null()&&!d[key].is_string()){return Err("文档关系字段无效".into())}}if d["deletedAt"].is_null()!=d["deletionBatch"].is_null(){return Err("删除批次无效".into())}if let Some(batch)=d["deletionBatch"].as_str(){uuid::Uuid::parse_str(batch).map_err(|e|e.to_string())?;}if let Some(deleted)=d["deletedAt"].as_str(){chrono::DateTime::parse_from_rfc3339(deleted).map_err(|e|e.to_string())?;}validate_blocks(&d["body"],0)?;}
@@ -61,6 +114,28 @@ fn all_literature(conn:&Connection)->Result<Vec<Value>,String>{let mut stmt=conn
 
 fn write_literature(conn:&Connection,item:&Value)->Result<(),String>{let id=str_field(item,"id")?;let data=serde_json::to_string(item).map_err(|e|e.to_string())?;conn.execute("INSERT INTO literature(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![id,data]).map_err(|e|e.to_string())?;Ok(())}
 fn timestamp()->String{chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)}
+fn normalized_path(path:&std::path::Path)->std::path::PathBuf{
+    if let Ok(value)=std::fs::canonicalize(path){return value}
+    let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or_else(||std::path::Path::new("."));
+    match std::fs::canonicalize(parent){Ok(value)=>value.join(path.file_name().unwrap_or_default()),Err(_)=>path.to_path_buf()}
+}
+fn path_key(path:&std::path::Path)->String{normalized_path(path).to_string_lossy().to_lowercase()}
+fn protected_export_paths(app:&tauri::AppHandle)->Result<Vec<std::path::PathBuf>,String>{
+    let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;
+    let exe=std::env::current_exe().map_err(|e|format!("无法确定程序位置：{e}"))?;
+    let exe_dir=exe.parent().ok_or("无法确定程序目录")?;
+    let (database,_)=db_path(app)?;
+    let mut paths=vec![database.clone(),dir.join("nexus.sqlite3"),dir.join(".nexus-database-initialized"),dir.join(".nexus-last-location.json"),dir.join("storage-location.json"),exe_dir.join("storage-location.json")];
+    for suffix in ["-wal","-journal","-shm"]{let mut database_sidecar=database.as_os_str().to_os_string();database_sidecar.push(suffix);paths.push(std::path::PathBuf::from(database_sidecar));}
+    Ok(paths)
+}
+fn ensure_export_target(path:&std::path::Path,expected_extension:&str,protected:&[std::path::PathBuf])->Result<(),String>{
+    let actual=path.extension().and_then(std::ffi::OsStr::to_str).unwrap_or("").to_ascii_lowercase();
+    if actual!=expected_extension{return Err(format!("导出文件必须使用 .{expected_extension} 扩展名"))}
+    let target=path_key(path);
+    for item in protected{if path_key(item)==target{return Err(format!("不能覆盖 Nexus 正在使用的文件：{}",item.display()))}}
+    Ok(())
+}
 // A configured database must already exist. Never silently create a new empty
 // workspace when a relocated drive or file is unavailable.
 fn read_database_location(config:&std::path::Path)->Result<Option<std::path::PathBuf>,String>{
@@ -71,12 +146,34 @@ fn read_database_location(config:&std::path::Path)->Result<Option<std::path::Pat
  if !path.is_absolute(){return Err("数据位置必须为绝对路径".into())}
  match std::fs::metadata(&path){Ok(info) if info.is_file()=>Ok(Some(path)),Ok(_)=>Err("配置的数据位置不是文件".into()),Err(e)=>Err(format!("无法访问配置的数据库 {}：{e}",path.display()))}
 }
+fn last_location_file(dir:&std::path::Path)->std::path::PathBuf{dir.join(".nexus-last-location.json")}
+fn read_last_location(dir:&std::path::Path)->Result<Option<std::path::PathBuf>,String>{
+ let file=last_location_file(dir);
+ let bytes=match std::fs::read(&file){Ok(bytes)=>bytes,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(format!("无法读取最近数据位置记录 {}：{e}",file.display()))};
+ let value:Value=serde_json::from_slice(&bytes).map_err(|e|format!("最近数据位置记录无效：{e}"))?;
+ let path=value.get("databasePath").and_then(Value::as_str).filter(|s|!s.trim().is_empty()).ok_or("最近数据位置记录缺少数据库路径")?;
+ let path=std::path::PathBuf::from(path);
+ if !path.is_absolute(){return Err("最近数据位置必须为绝对路径".into())}
+ Ok(Some(path))
+}
+pub(crate) fn record_last_location(dir:&std::path::Path,path:&std::path::Path)->Result<(),String>{
+ std::fs::create_dir_all(dir).map_err(|e|format!("无法访问应用数据目录：{e}"))?;
+ let target=last_location_file(dir);
+ let content=serde_json::to_vec(&json!({"databasePath":path.to_string_lossy()})).map_err(|e|e.to_string())?;
+ let temp=dir.join(format!(".nexus-last-location-{}",uuid::Uuid::new_v4()));
+ let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|format!("无法记录最近数据位置：{e}"))?;
+ file.write_all(&content).and_then(|_|file.sync_all()).map_err(|e|format!("无法记录最近数据位置：{e}"))?;drop(file);
+ if let Err(e)=storage_move::replace_config(&temp,&target){let _=std::fs::remove_file(&temp);return Err(e)}Ok(())
+}
 fn database_location(dir:&std::path::Path,exe_dir:&std::path::Path)->Result<(std::path::PathBuf,bool),String>{
  // An explicit configuration next to the executable makes a portable install
  // independent of Windows application-data redirection.
- for config in [exe_dir.join("storage-location.json"),dir.join("storage-location.json")]{if let Some(path)=read_database_location(&config)?{return Ok((path,true))}}
+ for config in [exe_dir.join("storage-location.json"),dir.join("storage-location.json")]{if let Some(path)=read_database_location(&config)?{let previous=read_last_location(dir).ok().flatten();if previous.as_ref().is_none_or(|item|path_key(item)!=path_key(&path)){record_last_location(dir,&path)?}return Ok((path,true))}}
+ let previous=read_last_location(dir)?;
  std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;let path=dir.join("nexus.sqlite3");let marker=dir.join(".nexus-database-initialized");
- if path.try_exists().map_err(|e|e.to_string())? {if !marker.try_exists().map_err(|e|e.to_string())?{let file=std::fs::OpenOptions::new().write(true).create_new(true).open(&marker).map_err(|e|format!("无法保存数据库存在标记：{e}"))?;file.sync_all().map_err(|e|e.to_string())?}}else if marker.try_exists().map_err(|e|e.to_string())?{return Err("默认数据库文件不存在，已停止初始化，请检查数据位置或从备份恢复".into())}Ok((path,false))
+ if let Some(ref previous)=previous{if path_key(previous)!=path_key(&path){return Err(format!("数据位置配置已丢失。上次使用的数据库位于 {}。为避免创建新的空工作区，应用已停止启动；请恢复 storage-location.json，或在设置中使用“连接已有数据库”重新连接。",previous.display()))}}
+ if path.try_exists().map_err(|e|e.to_string())? {if !marker.try_exists().map_err(|e|e.to_string())?{let file=std::fs::OpenOptions::new().write(true).create_new(true).open(&marker).map_err(|e|format!("无法保存数据库存在标记：{e}"))?;file.sync_all().map_err(|e|e.to_string())?}}else if marker.try_exists().map_err(|e|e.to_string())?{return Err("默认数据库文件不存在，已停止初始化，请检查数据位置或从备份恢复".into())}
+ if previous.is_none(){record_last_location(dir,&path)?}Ok((path,false))
 }
 fn open_database(path:&std::path::Path,configured:bool)->Result<Connection,String>{
  if configured {Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)} else {Connection::open(path)}.map_err(|e|format!("无法打开数据库 {}：{e}",path.display()))
@@ -86,10 +183,11 @@ fn validate_initialization_state(conn:&Connection,docs:&[Value],literature:&[Val
  let initialized:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;let literature_initialized:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='literature_initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;let settings_count:i64=conn.query_row("SELECT COUNT(*) FROM settings",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !initialized&&(!docs.is_empty()||!literature.is_empty()||settings_count>0)||!literature_initialized&&!literature.is_empty(){return Err("工作区初始化状态不完整，现有数据已保留".into())}Ok(())
 }
 fn initialize_database(conn:&mut Connection)->Result<(),String>{
- let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>3{return Err("不支持的数据库版本".into())}if version==3{return Ok(())}
+ let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>3{return Err("不支持的数据库版本".into())}
+ if version==3{let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|e.to_string())?;repair_stored_relations(&tx)?;ensure_workspace_generation(&tx)?;tx.commit().map_err(|e|e.to_string())?;return Ok(())}
  let integrity:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0)).map_err(|e|e.to_string())?;if integrity!="ok"{return Err(format!("数据库完整性检查失败：{integrity}"))}
  let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|e.to_string())?;tx.execute_batch("CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS literature(id TEXT PRIMARY KEY,data TEXT NOT NULL);").map_err(|e|e.to_string())?;
- let docs=all_docs(&tx)?;let literature=all_literature(&tx)?;validate_documents(&docs)?;validate_literature(&literature,&docs)?;validate_initialization_state(&tx,&docs,&literature)?;tx.pragma_update(None,"user_version",3).map_err(|e|e.to_string())?;tx.commit().map_err(|e|e.to_string())?;Ok(())
+ let mut docs=all_docs(&tx)?;let repairs=repair_document_relations(&mut docs);if !repairs.is_empty(){for doc in &docs{write_doc(&tx,doc,false)?}write_repair_report(&tx,&repairs)?;}ensure_relation_repair_marker(&tx)?;let literature=all_literature(&tx)?;validate_documents(&docs)?;validate_literature(&literature,&docs)?;validate_initialization_state(&tx,&docs,&literature)?;ensure_workspace_generation(&tx)?;tx.pragma_update(None,"user_version",3).map_err(|e|e.to_string())?;tx.commit().map_err(|e|e.to_string())?;Ok(())
 }
 #[tauri::command]
 fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value,String>{
@@ -104,21 +202,23 @@ fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value
 fn execute(conn:&mut Connection,operation:&str,payload:&Value)->Result<Value,String>{
     let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
     let result=match operation {
-      "list"=>json!(all_docs(&tx)?),
+      "list"=>json!(all_docs_meta(&tx)?),
       "get"=>json!(read_doc(&tx,str_field(&payload,"id")?)?),
+      "workspace_generation"=>json!(workspace_generation(&tx)?),
       "get_setting"=>{let v:Option<String>=tx.query_row("SELECT value FROM settings WHERE key=?1",[str_field(&payload,"key")?],|r|r.get(0)).optional().map_err(|e|e.to_string())?;json!(v)},
       "set_setting"=>{tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![str_field(&payload,"key")?,str_field(&payload,"value")?]).map_err(|e|e.to_string())?;Value::Null},
       "delete_setting"=>{tx.execute("DELETE FROM settings WHERE key=?1",[str_field(&payload,"key")?]).map_err(|e|e.to_string())?;Value::Null},
-      "init"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists {if !all_docs(&tx)?.is_empty()||!all_literature(&tx)?.is_empty()||tx.query_row("SELECT COUNT(*) FROM settings",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?>0{return Err("工作区初始化状态不完整，现有数据已保留".into())}for d in payload["documents"].as_array().ok_or("缺少示例文档")? {write_doc(&tx,d,true)?} tx.execute("INSERT INTO settings VALUES('initialized','1')",[]).map_err(|e|e.to_string())?;}Value::Null},
+      "init"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists {if !all_docs(&tx)?.is_empty()||!all_literature(&tx)?.is_empty()||tx.query_row("SELECT COUNT(*) FROM settings",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?>0{return Err("工作区初始化状态不完整，现有数据已保留".into())}for d in payload["documents"].as_array().ok_or("缺少示例文档")? {write_doc(&tx,d,true)?} tx.execute("INSERT INTO settings VALUES('initialized','1')",[]).map_err(|e|e.to_string())?;}ensure_relation_repair_marker(&tx)?;ensure_workspace_generation(&tx)?;Value::Null},
       "init_literature"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='literature_initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists{if !all_literature(&tx)?.is_empty(){return Err("工作区初始化状态不完整，现有数据已保留".into())}let items=payload["items"].as_array().ok_or("无效文献")?;validate_literature(items,&all_docs(&tx)?)?;for item in items{write_literature(&tx,item)?}tx.execute("INSERT INTO settings VALUES('literature_initialized','1')",[]).map_err(|e|e.to_string())?;}Value::Null},
       "list_literature"=>json!(all_literature(&tx)?),
       "upsert_literature"=>{let item=&payload["item"];validate_literature(std::slice::from_ref(item),&all_docs(&tx)?)?;write_literature(&tx,item)?;Value::Null},
       "delete_literature"=>{tx.execute("DELETE FROM literature WHERE id=?1",[str_field(&payload,"id")?]).map_err(|e|e.to_string())?;Value::Null},
       "export_data"=>json!({"documents":all_docs(&tx)?,"literature":all_literature(&tx)?}),
-      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{let mut copy=d.clone();copy["links"]=json!(references(&copy["body"]));write_doc(&tx,&copy,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key IN ('current','recent','backup.lastCompletedAt','backup.reminderSince')",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}Value::Null},
-      "add"=>{let mut docs=all_docs(&tx)?;if let Some(parent)=payload["doc"]["parentId"].as_str(){if !docs.iter().any(|d|d["id"]==parent&&d["deletedAt"].is_null()){return Err("父文档不存在或已删除".into())}}docs.push(payload["doc"].clone());validate_documents(&docs)?;write_doc(&tx,&payload["doc"],true)?;Value::Null},
-      "update"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if let Some(expected)=payload.get("expectedTitle").and_then(Value::as_str){if d["title"].as_str()!=Some(expected){return Err("标题版本冲突，请另存为副本".into())}}let changes=payload["changes"].as_object().ok_or("无效变更")?;if changes.contains_key("kind"){return Err("不支持变更节点类型".into())}for key in ["title","favorite","updatedAt"] {if let Some(v)=changes.get(key){d[key]=v.clone()}}write_doc(&tx,&d,false)?;Value::Null},
-      "save"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if is_folder(&d){return Err("目录不能编辑正文".into())}if !d["deletedAt"].is_null(){return Err("文档已删除".into())}let revision=payload["revision"].as_u64().ok_or("无效版本")?;if d["revision"].as_u64()!=Some(revision){return Err("版本冲突".into())}if !payload["body"].is_array(){return Err("无效正文".into())}validate_blocks(&payload["body"],0)?;validate_custom_nodes(&payload["body"])?;let links=references(&payload["body"]);for target in &links{if read_doc(&tx,target)?.is_none_or(|d|is_folder(&d)){return Err("引用目标不存在".into())}}d["body"]=payload["body"].clone();d["links"]=json!(links);d["text"]=json!(str_field(&payload,"text")?);d["revision"]=json!(revision+1);d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;d},
+      "replace_documents"=>{let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{let mut copy=d.clone();copy["links"]=json!(references(&copy["body"]));write_doc(&tx,&copy,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key IN ('current','recent','backup.lastCompletedAt','backup.reminderSince')",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}let next_generation=workspace_generation(&tx)?.saturating_add(1);tx.execute("INSERT INTO settings(key,value) VALUES('workspace.generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[next_generation.to_string()]).map_err(|e|e.to_string())?;ensure_relation_repair_marker(&tx)?;json!(next_generation)},
+      "add"=>{let doc=&payload["doc"];if let Some(parent)=doc["parentId"].as_str(){if read_doc(&tx,parent)?.is_none_or(|d|!d["deletedAt"].is_null()){return Err("父文档不存在或已删除".into())}}validate_blocks(&doc["body"],0)?;validate_custom_nodes(&doc["body"])?;for target in references(&doc["body"]){if read_doc(&tx,&target)?.is_none_or(|d|is_folder(&d)){return Err("引用目标不存在".into())}}write_doc(&tx,doc,true)?;Value::Null},
+      "add_recovery"=>{let doc=&payload["doc"];if let Some(parent)=doc["parentId"].as_str(){if read_doc(&tx,parent)?.is_none_or(|d|!d["deletedAt"].is_null()){return Err("父文档不存在或已删除".into())}}validate_blocks(&doc["body"],0)?;validate_custom_nodes(&doc["body"])?;write_doc(&tx,doc,true)?;Value::Null},
+      "update"=>{let id=str_field(&payload,"id")?;if let Some(generation)=payload.get("generation").and_then(Value::as_u64){if generation!=workspace_generation(&tx)?{return Err("工作区已在另一标签页恢复，请重新加载".into())}}let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if let Some(expected)=payload.get("expectedTitle").and_then(Value::as_str){if d["title"].as_str()!=Some(expected){return Err("标题版本冲突，请另存为副本".into())}}let changes=payload["changes"].as_object().ok_or("无效变更")?;if changes.contains_key("kind"){return Err("不支持变更节点类型".into())}for key in ["title","favorite","updatedAt"] {if let Some(v)=changes.get(key){d[key]=v.clone()}}write_doc(&tx,&d,false)?;Value::Null},
+      "save"=>{let id=str_field(&payload,"id")?;if let Some(generation)=payload.get("generation").and_then(Value::as_u64){if generation!=workspace_generation(&tx)?{return Err("工作区已在另一标签页恢复，请重新加载".into())}}let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if is_folder(&d){return Err("目录不能编辑正文".into())}if !d["deletedAt"].is_null(){return Err("文档已删除".into())}let revision=payload["revision"].as_u64().ok_or("无效版本")?;if d["revision"].as_u64()!=Some(revision){return Err("版本冲突".into())}if !payload["body"].is_array(){return Err("无效正文".into())}validate_blocks(&payload["body"],0)?;validate_custom_nodes(&payload["body"])?;let links=references(&payload["body"]);for target in &links{if read_doc(&tx,target)?.is_none_or(|d|is_folder(&d)){return Err("引用目标不存在".into())}}d["body"]=payload["body"].clone();d["links"]=json!(links);d["text"]=json!(str_field(&payload,"text")?);d["revision"]=json!(revision+1);d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;d},
       "move"=>{let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;let mut p=payload["parentId"].as_str().map(str::to_owned);let mut seen=HashSet::new();while let Some(ref x)=p{if x==id || !seen.insert(x.clone()){return Err("不能移动到自身或后代".into())}let parent=read_doc(&tx,x)?.ok_or("父文档不存在")?;if !parent["deletedAt"].is_null(){return Err("父文档已删除".into())}p=parent["parentId"].as_str().map(str::to_owned)}d["parentId"]=payload["parentId"].clone();d["orphanedParentId"]=Value::Null;d["updatedAt"]=json!(timestamp());write_doc(&tx,&d,false)?;Value::Null},
       "relocate"=>{let id=str_field(&payload,"id")?;let target_id=str_field(&payload,"targetId")?;let placement=str_field(&payload,"placement")?;if !["before","after","inside"].contains(&placement){return Err("无效移动位置".into())}let mut docs=all_docs(&tx)?;let source=docs.iter().find(|d|d["id"]==id&&d["deletedAt"].is_null()).ok_or("文档不存在或已删除")?.clone();let target=docs.iter().find(|d|d["id"]==target_id&&d["deletedAt"].is_null()).ok_or("文档不存在或已删除")?.clone();if id==target_id{return Err("不能移动到自身或后代".into())}let parent_id=if placement=="inside"{Some(target_id.to_owned())}else{target["parentId"].as_str().map(str::to_owned)};let mut parent=parent_id.clone();let mut seen=HashSet::new();while let Some(ref p)=parent{if p==id||!seen.insert(p.clone()){return Err("不能移动到自身或后代".into())}let item=docs.iter().find(|d|d["id"]==*p&&d["deletedAt"].is_null()).ok_or("父文档不存在或已删除")?;parent=item["parentId"].as_str().map(str::to_owned)}let mut siblings:Vec<Value>=docs.drain(..).filter(|d|d["deletedAt"].is_null()&&d["parentId"].as_str()==parent_id.as_deref()&&d["id"]!=id).collect();siblings.sort_by(|a,b|a["order"].as_f64().unwrap_or(0.0).total_cmp(&b["order"].as_f64().unwrap_or(0.0)).then_with(||a["id"].as_str().cmp(&b["id"].as_str())));let index=if placement=="inside"{siblings.len()}else{siblings.iter().position(|d|d["id"]==target_id).ok_or("目标文档不存在")?+usize::from(placement=="after")};let mut moved=source;moved["parentId"]=json!(parent_id);moved["orphanedParentId"]=Value::Null;moved["updatedAt"]=json!(timestamp());siblings.insert(index,moved);for (order,d) in siblings.iter_mut().enumerate(){d["order"]=json!(order);write_doc(&tx,d,false)?}Value::Null},
       "trash"=>{let id=str_field(&payload,"id")?;let mut docs=all_docs(&tx)?;if !docs.iter().any(|d|d["id"]==id && d["deletedAt"].is_null()){return Err("文档不存在".into())}let mut ids=HashSet::from([id.to_owned()]);loop{let old=ids.len();for d in &docs{if d["deletedAt"].is_null() && d["parentId"].as_str().is_some_and(|p|ids.contains(p)){ids.insert(str_field(d,"id")?.to_owned());}}if old==ids.len(){break}}let batch=uuid::Uuid::new_v4().to_string();let now=timestamp();for d in &mut docs{if ids.contains(str_field(d,"id")?){d["deletedAt"]=json!(now);d["deletionBatch"]=json!(batch);write_doc(&tx,d,false)?}}Value::Null},
@@ -143,22 +243,40 @@ pub fn run(){
 }
 
 #[tauri::command]
-fn save_export(name:String,content:String)->Result<bool,String>{
+fn save_export(app:tauri::AppHandle,name:String,content:String)->Result<bool,String>{
     use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW,CommDlgExtendedError,OPENFILENAMEW,OFN_OVERWRITEPROMPT,OFN_PATHMUSTEXIST,OFN_NOCHANGEDIR};
     if content.len()>50*1024*1024 {return Err("导出文件超过 50 MiB".into())}
-    let mut filename=vec![0u16;32768];
     let clean:String=name.chars().map(|c|if "\\/:*?\"<>|".contains(c){'_'}else{c}).collect();
+    let expected_extension=std::path::Path::new(&clean).extension().and_then(std::ffi::OsStr::to_str).map(str::to_ascii_lowercase).filter(|value|value=="json"||value=="md").ok_or("不支持的导出文件类型")?;
+    let protected=protected_export_paths(&app)?;
+    let mut filename=vec![0u16;32768];
     for (i,c) in clean.encode_utf16().take(32767).enumerate(){filename[i]=c;}
-    let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    let default_extension:Vec<u16>=expected_extension.encode_utf16().chain(std::iter::once(0)).collect();
+    let filter:Vec<u16>=format!("{0} 文件\0*.{0}\0所有文件\0*.*\0\0",expected_extension.to_ascii_uppercase()).encode_utf16().collect();
+    let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrDefExt=default_extension.as_ptr();dialog.lpstrFilter=filter.as_ptr();dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     let selected=unsafe{GetSaveFileNameW(&mut dialog)};
     if selected==0 {let error=unsafe{CommDlgExtendedError()};if error==0{return Ok(false)}return Err(format!("保存对话框错误: {error}"))}
     let len=filename.iter().position(|&c|c==0).unwrap_or(filename.len());let path=String::from_utf16(&filename[..len]).map_err(|e|e.to_string())?;
+    ensure_export_target(std::path::Path::new(&path),&expected_extension,&protected)?;
     storage_move::atomic_export(std::path::Path::new(&path),&content)?;Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
  use super::*;
+ #[test] fn export_target_guard_rejects_protected_files_and_wrong_extensions(){
+  let dir=std::env::temp_dir().join(format!("nexus-export-guard-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&dir).unwrap();
+  let database=dir.join("nexus.sqlite3");let config=dir.join("storage-location.json");let allowed=dir.join("backup.json");
+  std::fs::write(&database,b"database").unwrap();std::fs::write(&config,b"{}").unwrap();
+  let protected=vec![database.clone(),config.clone(),dir.join(".nexus-last-location.json")];
+  assert!(ensure_export_target(&allowed,"json",&protected).is_ok());
+  assert!(ensure_export_target(&database,"json",&protected).is_err());
+  assert!(ensure_export_target(&config,"json",&protected).is_err());
+  assert!(ensure_export_target(&dir.join("STORAGE-LOCATION.JSON"),"json",&protected).is_err());
+  assert!(ensure_export_target(&allowed,"md",&protected).is_err());
+  assert_eq!(std::fs::read(&database).unwrap(),b"database");
+  std::fs::remove_dir_all(dir).unwrap();
+ }
  #[test] fn atomic_export_preserves_existing_file_on_failure(){let dir=std::env::temp_dir().join(format!("nexus-export-test-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&dir).unwrap();let file=dir.join("backup.json");std::fs::write(&file,b"old").unwrap();storage_move::atomic_export(&file,"new").unwrap();assert_eq!(std::fs::read(&file).unwrap(),b"new");assert!(storage_move::atomic_export(&dir.join("missing").join("backup.json"),"fail").is_err());assert!(storage_move::atomic_export(&dir,"fail").is_err());assert_eq!(std::fs::read(&file).unwrap(),b"new");std::fs::remove_dir_all(dir).unwrap();}
  #[test] fn read_doc_rejects_mismatched_row_id(){let c=db();let id=uuid::Uuid::new_v4().to_string();let other=uuid::Uuid::new_v4().to_string();c.execute("INSERT INTO documents(id,data) VALUES(?1,?2)",params![id,doc(&other,None).to_string()]).unwrap();assert!(read_doc(&c,&id).is_err());}
  #[test] fn default_database_marker_detects_missing_database(){let dir=std::env::temp_dir().join(format!("nexus-marker-test-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&dir).unwrap();let path=dir.join("nexus.sqlite3");assert!(database_location(&dir,&dir).is_ok());std::fs::write(&path,b"test").unwrap();assert!(database_location(&dir,&dir).is_ok());std::fs::remove_file(&path).unwrap();assert!(database_location(&dir,&dir).is_err());assert!(!path.exists());std::fs::remove_dir_all(dir).unwrap();}
@@ -171,7 +289,14 @@ mod tests {
   let c=Connection::open(&target).unwrap();c.execute("CREATE TABLE test(value TEXT)",[]).unwrap();c.execute("INSERT INTO test VALUES('preserved')",[]).unwrap();drop(c);
   let (resolved,configured)=database_location(&dir,&dir).unwrap();assert!(configured);assert_eq!(resolved,target);let c=open_database(&resolved,configured).unwrap();assert_eq!(c.query_row("SELECT value FROM test",[],|r|r.get::<_,String>(0)).unwrap(),"preserved");drop(c);
   std::fs::write(&config,b"{bad json").unwrap();assert!(database_location(&dir,&dir).is_err());std::fs::write(&config,b"{\"databasePath\":\"relative.sqlite3\"}").unwrap();assert!(database_location(&dir,&dir).is_err());
-  std::fs::remove_file(&config).unwrap();std::fs::remove_file(&target).unwrap();std::fs::remove_dir(&dir).unwrap();
+  std::fs::remove_file(&config).unwrap();std::fs::remove_file(&target).unwrap();std::fs::remove_dir_all(&dir).unwrap();
+ }
+ #[test] fn lost_custom_location_record_blocks_a_new_default_workspace(){
+  let root=std::env::temp_dir().join(format!("nexus-last-location-{}",uuid::Uuid::new_v4()));let app=root.join("app");let bin=root.join("bin");let custom=root.join("custom");std::fs::create_dir_all(&app).unwrap();std::fs::create_dir_all(&bin).unwrap();std::fs::create_dir_all(&custom).unwrap();
+  let database=custom.join("nexus.sqlite3");drop(Connection::open(&database).unwrap());let config=app.join("storage-location.json");std::fs::write(&config,serde_json::to_vec(&json!({"databasePath":database})).unwrap()).unwrap();
+  let resolved=database_location(&app,&bin).unwrap();assert!(resolved.1);assert_eq!(resolved.0,database);
+  std::fs::remove_file(&config).unwrap();let error=database_location(&app,&bin).unwrap_err();assert!(error.contains("数据位置配置已丢失"));assert!(!app.join("nexus.sqlite3").exists());
+  std::fs::remove_dir_all(root).unwrap();
  }
  #[test] fn executable_config_takes_precedence_and_missing_target_is_error(){
   let root=std::env::temp_dir().join(format!("nexus-location-test-{}",uuid::Uuid::new_v4()));let app=root.join("app");let bin=root.join("bin");std::fs::create_dir_all(&app).unwrap();std::fs::create_dir_all(&bin).unwrap();
@@ -179,7 +304,7 @@ mod tests {
   let app_config=app.join("storage-location.json");let bin_config=bin.join("storage-location.json");std::fs::write(&app_config,serde_json::to_vec(&json!({"databasePath":a})).unwrap()).unwrap();std::fs::write(&bin_config,serde_json::to_vec(&json!({"databasePath":b})).unwrap()).unwrap();
   assert_eq!(database_location(&app,&bin).unwrap(),(b.clone(),true));std::fs::remove_file(&b).unwrap();assert!(database_location(&app,&bin).is_err());assert!(!b.exists());
   std::fs::remove_file(&bin_config).unwrap();assert_eq!(database_location(&app,&bin).unwrap(),(a.clone(),true));
-  std::fs::remove_file(&app_config).unwrap();std::fs::remove_file(&a).unwrap();std::fs::remove_dir(&app).unwrap();std::fs::remove_dir(&bin).unwrap();std::fs::remove_dir(&root).unwrap();
+  std::fs::remove_file(&app_config).unwrap();std::fs::remove_file(&a).unwrap();std::fs::remove_dir_all(&root).unwrap();
  }
  fn db()->Connection{let c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL);").unwrap();c}
  fn doc(id:&str,parent:Option<&str>)->Value{json!({"id":id,"parentId":parent,"title":"A","body":[],"text":"","favorite":false,"order":0,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","deletedAt":null,"deletionBatch":null,"revision":0})}
@@ -191,7 +316,7 @@ mod tests {
   let old_id=uuid::Uuid::new_v4().to_string();let mut legacy=doc(&old_id,None);legacy["title"]=json!("legacy");legacy["body"]=json!([{"type":"paragraph","content":"original text"}]);legacy["text"]=json!("original text");write_doc(&c,&legacy,true).unwrap();initialize_database(&mut c).unwrap();assert_eq!(read_doc(&c,&old_id).unwrap().unwrap(),legacy);
   let folder_id=uuid::Uuid::new_v4().to_string();let child_id=uuid::Uuid::new_v4().to_string();let mut folder=doc(&folder_id,Some(&old_id));folder["kind"]=json!("folder");execute(&mut c,"add",&json!({"doc":folder})).unwrap();let child=doc(&child_id,Some(&folder_id));execute(&mut c,"add",&json!({"doc":child})).unwrap();let body=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":child_id,"label":"child"}}]}]);execute(&mut c,"save",&json!({"id":old_id,"revision":0,"body":body,"text":"child"})).unwrap();let destination=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&destination,None)})).unwrap();execute(&mut c,"relocate",&json!({"id":folder_id,"targetId":destination,"placement":"inside"})).unwrap();assert_eq!(read_doc(&c,&folder_id).unwrap().unwrap()["parentId"],destination);assert_eq!(read_doc(&c,&child_id).unwrap().unwrap()["parentId"],folder_id);assert!(references(&read_doc(&c,&old_id).unwrap().unwrap()["body"]).contains(&child_id));execute(&mut c,"trash",&json!({"id":folder_id})).unwrap();assert!(execute(&mut c,"purge_documents",&json!({"ids":[folder_id]})).is_err());assert!(read_doc(&c,&child_id).unwrap().is_some());execute(&mut c,"restore",&json!({"id":folder_id})).unwrap();assert_eq!(read_doc(&c,&child_id).unwrap().unwrap()["parentId"],folder_id);assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),3);assert_eq!(c.query_row("PRAGMA quick_check",[],|r|r.get::<_,String>(0)).unwrap(),"ok");drop(c);std::fs::remove_file(path).unwrap();
  }
- #[test] fn migration_is_atomic_and_legacy_rejects_new_version(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();let legacy=doc(&id,None);write_doc(&c,&legacy,true).unwrap();c.execute("INSERT INTO settings VALUES('initialized','1')",[]).unwrap();c.pragma_update(None,"user_version",2).unwrap();initialize_database(&mut c).unwrap();assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),3);assert_eq!(read_doc(&c,&id).unwrap().unwrap(),legacy);let old_version=c.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap();assert!(old_version>2);let mut bad=db();let mut corrupt=doc(&id,None);corrupt["parentId"]=json!(uuid::Uuid::new_v4().to_string());write_doc(&bad,&corrupt,true).unwrap();bad.pragma_update(None,"user_version",2).unwrap();assert!(initialize_database(&mut bad).is_err());assert_eq!(bad.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),2);assert_eq!(read_doc(&bad,&id).unwrap().unwrap(),corrupt)}
+ #[test] fn migration_is_atomic_and_legacy_rejects_new_version(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();let legacy=doc(&id,None);write_doc(&c,&legacy,true).unwrap();c.execute("INSERT INTO settings VALUES('initialized','1')",[]).unwrap();c.pragma_update(None,"user_version",2).unwrap();initialize_database(&mut c).unwrap();assert_eq!(c.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),3);assert_eq!(read_doc(&c,&id).unwrap().unwrap(),legacy);let old_version=c.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap();assert!(old_version>2);let mut bad=db();let mut corrupt=doc(&id,None);corrupt["body"]=json!([{"type":"unknownBlock"}]);write_doc(&bad,&corrupt,true).unwrap();bad.pragma_update(None,"user_version",2).unwrap();assert!(initialize_database(&mut bad).is_err());assert_eq!(bad.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),2);assert_eq!(read_doc(&bad,&id).unwrap().unwrap(),corrupt)}
  #[test] fn folders_cannot_be_edited_or_referenced_and_cycles_are_rejected(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();let mut folder=doc(&a,None);folder["kind"]=json!("folder");execute(&mut c,"add",&json!({"doc":folder})).unwrap();let child=doc(&b,Some(&a));execute(&mut c,"add",&json!({"doc":child})).unwrap();assert!(execute(&mut c,"move",&json!({"id":a,"parentId":b})).is_err());assert!(execute(&mut c,"save",&json!({"id":a,"revision":0,"body":[],"text":""})).is_err());let body=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":a,"label":"folder"}}]}]);assert!(execute(&mut c,"save",&json!({"id":b,"revision":0,"body":body,"text":""})).is_err());assert!(execute(&mut c,"update",&json!({"id":a,"changes":{"kind":"document"}})).is_err());}
  #[test] fn version_conflict_preserves_newer_content(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"new"})).unwrap();assert!(execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"old"})).is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"new");}
  #[test] fn purge_batches_is_atomic_and_preserves_other_children(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();let child=uuid::Uuid::new_v4().to_string();let source=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,Some(&a)),doc(&child,Some(&b)),doc(&source,None)]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}execute(&mut c,"trash",&json!({"id":child})).unwrap();execute(&mut c,"trash",&json!({"id":a})).unwrap();let body=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":b,"label":"B"}}]}]);execute(&mut c,"save",&json!({"id":source,"revision":0,"body":body,"text":"B"})).unwrap();assert!(execute(&mut c,"purge_documents",&json!({"ids":[a]})).is_err());assert!(read_doc(&c,&a).unwrap().is_some());execute(&mut c,"save",&json!({"id":source,"revision":1,"body":[],"text":""})).unwrap();let paper=uuid::Uuid::new_v4().to_string();let item=json!({"id":paper,"title":"Paper","authors":"","year":null,"status":"未读","kind":"论文","noteId":a,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"});execute(&mut c,"upsert_literature",&json!({"item":item})).unwrap();assert!(execute(&mut c,"purge_documents",&json!({"ids":[a]})).is_err());execute(&mut c,"delete_literature",&json!({"id":paper})).unwrap();assert!(execute(&mut c,"purge_documents",&json!({"ids":[a,source]})).is_err());execute(&mut c,"purge_documents",&json!({"ids":[a]})).unwrap();assert!(read_doc(&c,&a).unwrap().is_none());assert!(read_doc(&c,&b).unwrap().is_none());assert!(read_doc(&c,&child).unwrap().unwrap()["parentId"].is_null());assert_eq!(read_doc(&c,&child).unwrap().unwrap()["orphanedParentId"],b);execute(&mut c,"restore",&json!({"id":child})).unwrap();assert!(read_doc(&c,&child).unwrap().unwrap()["deletedAt"].is_null());assert!(read_doc(&c,&child).unwrap().unwrap()["orphanedParentId"].is_null());}
@@ -201,6 +326,32 @@ mod tests {
  #[test] fn rejects_cycles_and_restores_only_same_batch(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();let d=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,Some(&a)),doc(&d,Some(&b))]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}assert!(execute(&mut c,"move",&json!({"id":a,"parentId":d})).is_err());execute(&mut c,"trash",&json!({"id":d})).unwrap();execute(&mut c,"trash",&json!({"id":a})).unwrap();execute(&mut c,"restore",&json!({"id":a})).unwrap();assert!(read_doc(&c,&b).unwrap().unwrap()["deletedAt"].is_null());assert!(!read_doc(&c,&d).unwrap().unwrap()["deletedAt"].is_null());}
  #[test] fn literature_backup_rejects_bad_reference_without_replacing_data(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();let paper=uuid::Uuid::new_v4().to_string();let d=doc(&id,None);execute(&mut c,"add",&json!({"doc":d})).unwrap();let item=json!({"id":paper,"title":"论文","authors":"作者","year":2024,"status":"未读","kind":"论文","noteId":id,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"});execute(&mut c,"upsert_literature",&json!({"item":item})).unwrap();let before=execute(&mut c,"export_data",&json!({})).unwrap();let mut bad=item.clone();bad["noteId"]=json!(uuid::Uuid::new_v4().to_string());assert!(execute(&mut c,"replace_documents",&json!({"documents":[d],"literature":[bad]})).is_err());assert_eq!(execute(&mut c,"export_data",&json!({})).unwrap(),before);}
 
+ #[test] fn version_three_startup_repairs_active_relations_and_records_report(){
+  let mut c=db();let parent=uuid::Uuid::new_v4().to_string();let child=uuid::Uuid::new_v4().to_string();let orphan=uuid::Uuid::new_v4().to_string();
+  let mut deleted=doc(&parent,None);deleted["deletedAt"]=json!("2026-01-01T00:00:00Z");deleted["deletionBatch"]=json!(uuid::Uuid::new_v4().to_string());
+  let active_child=doc(&child,Some(&parent));let mut active_orphan=doc(&orphan,None);active_orphan["orphanedParentId"]=json!(uuid::Uuid::new_v4().to_string());
+  for item in [deleted,active_child,active_orphan]{write_doc(&c,&item,true).unwrap();}
+  c.pragma_update(None,"user_version",3).unwrap();initialize_database(&mut c).unwrap();
+  assert!(read_doc(&c,&child).unwrap().unwrap()["parentId"].is_null());assert!(read_doc(&c,&child).unwrap().unwrap()["orphanedParentId"].is_null());assert!(read_doc(&c,&orphan).unwrap().unwrap()["orphanedParentId"].is_null());
+  let report:Option<String>=c.query_row("SELECT value FROM settings WHERE key='data.repairReport'",[],|r|r.get(0)).optional().unwrap();assert!(report.unwrap().contains("\"count\":2"));
+ }
+ #[test] fn restore_generation_rejects_stale_saves(){
+  let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[],"text":"first","generation":1})).unwrap();
+  let current=read_doc(&c,&id).unwrap().unwrap();let next=execute(&mut c,"replace_documents",&json!({"documents":[current],"literature":[]})).unwrap();assert_eq!(next,json!(2));
+  assert!(execute(&mut c,"save",&json!({"id":id,"revision":1,"body":[],"text":"stale","generation":1})).is_err());
+  assert!(execute(&mut c,"save",&json!({"id":id,"revision":1,"body":[],"text":"fresh","generation":2})).is_ok());
+ }
+ #[test] fn recovery_add_does_not_depend_on_unrelated_invalid_rows(){
+  let mut c=db();let bad_id=uuid::Uuid::new_v4().to_string();let mut bad=doc(&bad_id,None);bad["body"]=json!([null]);write_doc(&c,&bad,true).unwrap();
+  let normal_id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&normal_id,None)})).unwrap();assert!(read_doc(&c,&normal_id).unwrap().is_some());
+  let copy_id=uuid::Uuid::new_v4().to_string();let mut copy=doc(&copy_id,None);copy["body"]=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":uuid::Uuid::new_v4().to_string(),"label":"missing"}}]}]);
+  execute(&mut c,"add_recovery",&json!({"doc":copy})).unwrap();assert!(read_doc(&c,&copy_id).unwrap().is_some());
+ }
+ #[test] fn list_returns_metadata_while_get_returns_the_body(){
+  let mut c=db();let id=uuid::Uuid::new_v4().to_string();let mut item=doc(&id,None);item["body"]=json!([{"type":"paragraph","content":"body"}]);item["text"]=json!("body");execute(&mut c,"add",&json!({"doc":item})).unwrap();
+  let list=execute(&mut c,"list",&json!({})).unwrap();assert!(list[0]["body"].as_array().unwrap().is_empty());
+  let full=execute(&mut c,"get",&json!({"id":id})).unwrap();assert_eq!(full["body"].as_array().unwrap().len(),1);
+ }
  #[test] fn save_extracts_and_removes_reference_edges(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();let b=uuid::Uuid::new_v4().to_string();for v in [doc(&a,None),doc(&b,None)]{execute(&mut c,"add",&json!({"doc":v})).unwrap();}let link=json!({"type":"docRef","props":{"targetId":b,"label":"B"}});let body=json!([{"type":"paragraph","content":[link,link]}]);let saved=execute(&mut c,"save",&json!({"id":a,"revision":0,"body":body,"text":"B"})).unwrap();assert_eq!(saved["links"],json!([b]));let saved=execute(&mut c,"save",&json!({"id":a,"revision":1,"body":[],"text":""})).unwrap();assert_eq!(saved["links"],json!([]));}
 
  #[test] fn malformed_reference_cannot_replace_content(){let mut c=db();let a=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&a,None)})).unwrap();let body=json!([{"type":"paragraph","content":[{"type":"docRef","props":{"targetId":"bad","label":"x"}}]}]);assert!(execute(&mut c,"save",&json!({"id":a,"revision":0,"body":body,"text":"x"})).is_err());assert_eq!(read_doc(&c,&a).unwrap().unwrap()["revision"],0);}

@@ -1,5 +1,6 @@
 import { extractReferences, validateReferenceNodes } from './references'
 import { validLiterature, type Literature } from './literature'
+import { repairDocumentRelations } from './repair'
 import { isFolder, type Doc } from './db'
 export interface Backup { schemaVersion:1|2; documents:Doc[]; literature:Literature[] }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -35,4 +36,11 @@ export function validateBackup(input:unknown):Backup {
  for(const d of docs)for(const id of extractReferences(d.body))if(!byId.has(id)||isFolder(byId.get(id)!))throw Error('文档引用目标不存在')
  const literature=b.literature===undefined?[]:b.literature;if(!Array.isArray(literature))throw Error('文献数据无效');const ids=new Set<string>(),documentIds=new Set(docs.filter(d=>!isFolder(d)).map(d=>d.id));for(const item of literature){if(!validLiterature(item,documentIds)||ids.has(item.id))throw Error('文献字段或关联无效');ids.add(item.id)}
  return {schemaVersion:b.schemaVersion as 1|2,documents:docs,literature}
+}
+export function normalizeBackup(input:unknown):{backup:Backup;repairs:string[]} {
+ if(!input||typeof input!=='object')return {backup:validateBackup(input),repairs:[]}
+ const source=input as Record<string,unknown>,documents=source.documents
+ if(!Array.isArray(documents)||!documents.every(item=>!!item&&typeof item==='object'))return {backup:validateBackup(input),repairs:[]}
+ const repaired=repairDocumentRelations(documents as Doc[])
+ return {backup:validateBackup({...source,documents:repaired.documents}),repairs:repaired.repairs}
 }

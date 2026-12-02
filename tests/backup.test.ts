@@ -2,7 +2,7 @@ import { localizeError } from '../src/i18n'
 import { describe, expect, it } from 'vitest'
 import { makeDoc, makeFolder } from '../src/data/db'
 import { newLiterature } from '../src/data/literature'
-import { validateBackup } from '../src/data/backup'
+import { normalizeBackup, validateBackup } from '../src/data/backup'
 describe('backup validation',()=>{
  it('accepts inline math and rejects malformed inline math',()=>{const d=makeDoc('A');d.body=[{type:'paragraph',content:[{type:'inlineMath',props:{latex:'q_{m}'}}]}];expect(validateBackup({schemaVersion:1,documents:[d]}).documents).toHaveLength(1);d.body=[{type:'paragraph',content:[{type:'inlineMath',props:{latex:2}}]}];expect(()=>validateBackup({schemaVersion:1,documents:[d]})).toThrow()})
  it('rejects unknown versions and duplicate IDs',()=>{const d=makeDoc('A');expect(()=>validateBackup({schemaVersion:3,documents:[d]})).toThrow();expect(()=>validateBackup({schemaVersion:1,documents:[d,d]})).toThrow()})
@@ -26,4 +26,9 @@ it('rejects active orphan markers and live children of deleted parents',()=>{
  expect(()=>validateBackup({schemaVersion:2,documents:[parent,child]})).toThrow()
  child.deletedAt=parent.deletedAt;child.deletionBatch=crypto.randomUUID()
  expect(()=>validateBackup({schemaVersion:2,documents:[parent,child]})).not.toThrow()
+})
+it('normalizes old relationship anomalies before enforcing the strict backup rules',()=>{
+ const parent=makeFolder('deleted'),child=makeDoc('child',parent.id),orphan=makeDoc('orphan');parent.deletedAt=new Date().toISOString();parent.deletionBatch=crypto.randomUUID();orphan.orphanedParentId=crypto.randomUUID()
+ const normalized=normalizeBackup({schemaVersion:2,documents:[parent,child,orphan],literature:[]})
+ expect(normalized.repairs).toHaveLength(2);expect(normalized.backup.documents.find(doc=>doc.id===child.id)?.parentId).toBeNull();expect(normalized.backup.documents.find(doc=>doc.id===orphan.id)?.orphanedParentId).toBeNull()
 })
