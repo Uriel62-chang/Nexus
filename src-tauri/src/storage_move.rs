@@ -1,4 +1,4 @@
-use super::{all_docs, all_literature, database_location, ensure_relation_repair_marker, ensure_workspace_generation, open_database, record_last_location, repair_document_relations, validate_documents, validate_initialization_state, validate_literature, write_doc, write_repair_report, STORAGE_LOCK};
+use super::{all_docs, all_literature, database_location, ensure_relation_repair_marker, ensure_workspace_generation, open_database, record_last_location, repair_document_relations, validate_documents, validate_literature, write_doc, write_repair_report, STORAGE_LOCK};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::json;
 use std::{ffi::OsStr, io::{Read,Write}, os::windows::{ffi::OsStrExt,fs::OpenOptionsExt,io::AsRawHandle}, path::{Path,PathBuf}, time::Duration};
@@ -94,7 +94,7 @@ fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
  for sql in ["SELECT id,data FROM documents LIMIT 0","SELECT id,data FROM literature LIMIT 0","SELECT key,value FROM settings LIMIT 0"] {conn.prepare(sql).map_err(|e|format!("数据库结构无效：{e}"))?;}
  let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|format!("所选数据库无法写入，未切换工作区：{e}"))?;
  let mut docs=all_docs(&tx)?;let repairs=repair_document_relations(&mut docs);if !repairs.is_empty(){for doc in &docs{write_doc(&tx,doc,false)?}write_repair_report(&tx,&repairs)?;}
- let literature=all_literature(&tx)?;validate_documents(&docs)?;validate_literature(&literature,&docs)?;validate_initialization_state(&tx,&docs,&literature)?;ensure_relation_repair_marker(&tx)?;ensure_workspace_generation(&tx)?;tx.commit().map_err(|e|format!("所选数据库无法写入，未切换工作区：{e}"))?;
+ let literature=all_literature(&tx)?;validate_documents(&docs)?;validate_literature(&literature,&docs)?;ensure_relation_repair_marker(&tx)?;ensure_workspace_generation(&tx)?;tx.commit().map_err(|e|format!("所选数据库无法写入，未切换工作区：{e}"))?;
  let (temp,mut file)=reserve(config.parent().ok_or("数据位置配置目录无效")?,"storage-config")?;
  let content=serde_json::to_vec(&json!({"databasePath":path.to_str().ok_or("目标路径包含无效字符")?})).map_err(|e|e.to_string())?;
  file.write_all(&content).and_then(|_|file.sync_all()).map_err(|e|format!("无法写入数据位置配置：{e}"))?;drop(file);

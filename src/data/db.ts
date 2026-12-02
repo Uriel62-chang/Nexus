@@ -40,12 +40,16 @@ export async function init() {
  })
  return migrated
 }
+export async function legacySnapshot():Promise<{documents:Doc[];literature:Literature[]}|null>{
+ if(!await Dexie.exists('nexus-web'))return null
+ const legacy=new Dexie('nexus-web')
+ try{await legacy.open();const names=new Set(legacy.tables.map(table=>table.name));if(!names.has('documents'))return null;return {documents:await legacy.table<Doc>('documents').toArray(),literature:names.has('literature')?await legacy.table<Literature>('literature').toArray():[]}}finally{legacy.close()}
+}
 export async function save(id:string, revision:number, body:unknown[], text:string, generation:number) { return db.transaction('rw',db.documents,db.settings,async()=>{ await assertWorkspaceGeneration(generation);const d=await db.documents.get(id); if(!d || d.deletedAt || isFolder(d)) throw new Error('文档不存在或已删除'); if(d.revision!==revision) throw new Error('版本冲突，请重新打开文档'); validateBlocks(body);validateReferenceNodes(body);const links=extractReferences(body);for(const target of links){const item=await db.documents.get(target);if(!item||isFolder(item))throw new Error('引用目标不存在')};const updated={...d,body,text,links,revision:revision+1,updatedAt:now()}; await db.documents.put(updated); return updated }) }
 export async function getWorkspaceGeneration(){return Number((await db.settings.get('workspace.generation'))?.value??1)||1}
 export async function assertInitialized(){if(!await db.settings.get('initialized'))throw new Error('工作区尚未完成初始化，禁止写入')}
-async function documentMeta():Promise<Doc[]>{const docs:Doc[]=[];await db.documents.each(doc=>docs.push({...doc,body:[],links:doc.links??extractReferences(doc.body)}));return docs}
+async function documentMeta():Promise<Doc[]>{const docs:Doc[]=[];await db.documents.each(doc=>docs.push({...doc,body:[],links:extractReferences(doc.body)}));return docs}
 export async function documentIds():Promise<Set<string>>{const ids=new Set<string>();await db.documents.each(doc=>{if(!isFolder(doc))ids.add(doc.id)});return ids}
-export async function nextDocumentOrder(parentId:string|null):Promise<number>{const docs=await documentMeta();return docs.filter(doc=>!doc.deletedAt&&doc.parentId===parentId).reduce((max,doc)=>Math.max(max,doc.order),-1)+1}
 async function assertWorkspaceGeneration(generation:number){await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw new Error('工作区已在其他标签页恢复，请重新加载')}
 export async function move(id:string,parentId:string|null,generation:number=1) { await db.transaction('rw',db.documents,db.settings,async()=>{ await assertWorkspaceGeneration(generation);const all=await documentMeta(); const doc=all.find(x=>x.id===id); if(!doc || doc.deletedAt) throw new Error('文档不存在或已删除'); let p=parentId; const seen=new Set<string>(); while(p){if(p===id || seen.has(p)) throw new Error('不能移动到自身或后代'); seen.add(p); const parent=all.find(x=>x.id===p); if(!parent || parent.deletedAt) throw new Error('父文档不存在或已删除'); p=parent.parentId}const order=all.filter(item=>!item.deletedAt&&item.parentId===parentId&&item.id!==id).reduce((max,item)=>Math.max(max,item.order),-1)+1;await db.documents.update(id,{parentId,orphanedParentId:null,order,updatedAt:now()}) }) }
 export type DropPlacement='before'|'after'|'inside'
