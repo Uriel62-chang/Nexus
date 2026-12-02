@@ -1,2 +1,2 @@
-import { computeLayout, radialLayout, type LayoutEdge, type LayoutNode } from './graphLayout'
-self.onmessage=(event:MessageEvent<{nodes:LayoutNode[];edges:LayoutEdge[];id:number;center?:string|null}>)=>{const {nodes,edges,id,center}=event.data;self.postMessage({id,positions:center?radialLayout(nodes,edges,center):computeLayout(nodes,edges)})}
+import { computeLayout, radialLayout, clusterLayout, type LayoutEdge, type LayoutNode } from './graphLayout'
+self.onmessage=(event:MessageEvent<{nodes:LayoutNode[];edges:LayoutEdge[];id:number;center?:string|null;layout:'radial'|'force'|'cluster'}>)=>{const {nodes,edges,id,center,layout}=event.data;self.postMessage({id,positions:layout==='cluster'?clusterLayout(nodes,edges):layout==='radial'&&center?radialLayout(nodes,edges,center):computeLayout(nodes,edges)})}

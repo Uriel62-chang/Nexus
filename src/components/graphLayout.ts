@@ -15,3 +15,10 @@ export function radialLayout(input:LayoutNode[],edges:LayoutEdge[],center:string
  const rings=new Map<number,string[]>();for(const node of input){if(node.id===center)continue;const depth=distances.get(node.id)??Math.max(1,...distances.values())+1;const ring=rings.get(depth)??[];ring.push(node.id);rings.set(depth,ring)}
  const positions:LayoutPoint[]=[{id:center,x:0,y:0}];for(const [depth,ring] of rings){ring.sort();const radius=Math.max(depth*150,ring.length*30);ring.forEach((id,i)=>{const angle=-Math.PI/2+2*Math.PI*i/ring.length;positions.push({id,x:Math.cos(angle)*radius,y:Math.sin(angle)*radius})})}return positions
 }
+
+/** Group the current graph by real weakly connected components; no links are invented. */
+export function clusterLayout(input:LayoutNode[],edges:LayoutEdge[]):LayoutPoint[]{
+ const ids=new Set(input.map(n=>n.id)),adj=new Map(input.map(n=>[n.id,new Set<string>()]));for(const edge of edges)if(ids.has(edge.source)&&ids.has(edge.target)){adj.get(edge.source)!.add(edge.target);adj.get(edge.target)!.add(edge.source)}
+ const seen=new Set<string>(),components:string[][]=[];for(const node of input){if(seen.has(node.id))continue;const group=[node.id];seen.add(node.id);for(let i=0;i<group.length;i++)for(const id of adj.get(group[i])??[])if(!seen.has(id)){seen.add(id);group.push(id)}components.push(group.sort())}components.sort((a,b)=>b.length-a.length||a[0].localeCompare(b[0]));
+ const result:LayoutPoint[]=[];let cursor=0;for(const group of components){const radius=group.length===1?0:Math.max(90,group.length*24),centerX=cursor+radius,centerY=0;group.forEach((id,i)=>{const angle=-Math.PI/2+i*2*Math.PI/group.length;result.push({id,x:centerX+Math.cos(angle)*radius,y:centerY+Math.sin(angle)*radius})});cursor+=radius*2+100}const middle=cursor/2-50;return result.map(p=>({...p,x:p.x-middle}))
+}
