@@ -18,8 +18,10 @@ import { inlineMathInput, markInlineMath, restoreInlineMath } from './inlineMath
 import { installFormattingSelectionGuard } from './formattingSelection'
 import { localImageData } from '../data/images'
 import { SaveQueue, type SaveState } from '../data/saveQueue'
-import { type Doc } from '../data/db'
-import { save } from '../data/repository'
+import { makeDoc, plainText, type Doc } from '../data/db'
+import { extractReferences } from '../data/references'
+import { download } from '../data/download'
+import { save, addDocument } from '../data/repository'
 
 const syntaxHighlighting=SyntaxHighlightingExtension({createHighlighter:async()=>{const {createCodeHighlighter}=await import('./codeHighlighter');return createCodeHighlighter()}})
 
@@ -28,9 +30,9 @@ function NexusFormattingToolbar(props:FormattingToolbarProps){
  return <FormattingToolbar {...props}>{items.slice(0,12)}<BasicTextStyleButton key="inlineCodeStyleButton" basicTextStyle="code"/>{items.slice(12)}</FormattingToolbar>
 }
 
-export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:{doc:Doc;documents:Doc[];onSaved:(d:Doc)=>void;register:(flush:()=>Promise<boolean>)=>void;titleSaving:boolean;titleFailed:boolean}) {
+export function Editor({doc,documents,onSaved,onRecovered,register,titleSaving,titleFailed}:{doc:Doc;documents:Doc[];onSaved:(d:Doc)=>void;onRecovered:(d:Doc)=>Promise<void>;register:(flush:()=>Promise<boolean>)=>void;titleSaving:boolean;titleFailed:boolean}) {
   const {language,theme}=usePreferences(),t=useTranslation(),dictionary=language==='en'?en:zh
-  const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0)
+  const [uploadError,setUploadError]=useState(''),[uploading,setUploading]=useState(0),[recovering,setRecovering]=useState(false)
   const uploads=useRef(new Set<Promise<string>>())
   const editor=useCreateBlockNote({schema:editorSchema,dictionary,extensions:[displayMathInput,inlineMathInput,syntaxHighlighting],pasteHandler:({event,editor,defaultPasteHandler})=>{
     const view=editor.prosemirrorView,selection=view.state.selection,block=editor.getTextCursorPosition().block
@@ -73,6 +75,8 @@ export function Editor({doc,documents,onSaved,register,titleSaving,titleFailed}:
   const [queue]=useState(()=>new SaveQueue(doc.id,doc.revision,save,onSaved,setStatus))
   const flush=useCallback(async()=>{let waited=false;while(uploads.current.size){waited=true;await Promise.allSettled([...uploads.current])}if(waited)await new Promise<void>(resolve=>setTimeout(resolve,0));return queue.flush()},[queue])
   useEffect(()=>{register(flush); const before=(e:BeforeUnloadEvent)=>{if(queue.unsaved||uploads.current.size){e.preventDefault();e.returnValue=''}};window.addEventListener('beforeunload',before);return()=>{window.removeEventListener('beforeunload',before);queue.dispose()}},[flush,queue,register])
+  const downloadDraft=async()=>{try{const body=structuredClone(editor.document);await download((doc.title||'未命名')+'-未保存正文.json',JSON.stringify({title:doc.title,body},null,2),'application/json')}catch(e){setUploadError(localizeError(language,e))}}
+  const recoverCopy=async()=>{if(recovering)return;setRecovering(true);try{const body=structuredClone(editor.document),snapshot=JSON.stringify(body),copy=makeDoc((doc.title||t('未命名'))+(language==='en'?' (recovered copy)':'（恢复副本）'),null);copy.body=body;copy.text=plainText(body);copy.links=extractReferences(body);await addDocument(copy);if(JSON.stringify(editor.document)!==snapshot||!queue.discard()){setUploadError(language==='en'?'A copy was saved, but newer edits remain unsaved.':'已保存恢复副本，但当前还有更新的未保存内容。');return}await onRecovered(copy)}catch(e){setUploadError(localizeError(language,e))}finally{setRecovering(false)}}
   function change(){queue.update(editor.document)}
-  return <>{uploadError&&<div className="error" role="alert">{uploadError} <button onClick={()=>setUploadError('')}>{t('关闭')}</button></div>}{toolbar&&createPortal(<div className="save-status">{t(uploading?'上传中':titleSaving?'保存中':titleFailed?'保存失败':status)} {status==='保存失败'&&<button onClick={()=>void flush()}>{t('重试')}</button>}</div>,toolbar)}<BlockNoteView editor={editor} onChange={change} theme={theme} slashMenu={false} formattingToolbar={false}><FormattingToolbarController formattingToolbar={NexusFormattingToolbar}/><SuggestionMenuController triggerCharacter="/" getItems={async query=>filterSuggestionItems([...getDefaultReactSlashMenuItems(editor).filter(item=>![dictionary.slash_menu.file.title,dictionary.slash_menu.audio.title,dictionary.slash_menu.video.title].includes(item.title)),{title:t('公式'),aliases:['公式','math','formula','latex'],group:t('插入'),onItemClick:()=>insertOrUpdateBlockForSlashMenu(editor,{type:'formula'})}],query)}/><SuggestionMenuController triggerCharacter="[[" getItems={async query=>documents.filter(d=>!d.deletedAt && d.kind!=='folder' && d.title.toLowerCase().includes(query.toLowerCase())).slice(0,20).map(d=>({title:d.title||t('未命名'),onItemClick:()=>editor.insertInlineContent([{type:'docRef',props:{targetId:d.id,label:d.title||t('未命名')}},' '])}))}/></BlockNoteView></>
+  return <>{uploadError&&<div className="error" role="alert">{uploadError} <button onClick={()=>setUploadError('')}>{t('关闭')}</button></div>}{toolbar&&createPortal(<div className="save-status">{t(uploading?'上传中':titleSaving?'保存中':titleFailed?'保存失败':status)} {status==='保存失败'&&<button onClick={()=>void flush()}>{t('重试')}</button>}{(status==='保存失败'||titleFailed)&&<><button disabled={recovering} onClick={()=>void recoverCopy()}>{language==='en'?'Save as copy':'另存为副本'}</button><button onClick={()=>void downloadDraft()}>{language==='en'?'Download unsaved content':'下载未保存正文'}</button></>}</div>,toolbar)}<BlockNoteView editor={editor} onChange={change} theme={theme} slashMenu={false} formattingToolbar={false}><FormattingToolbarController formattingToolbar={NexusFormattingToolbar}/><SuggestionMenuController triggerCharacter="/" getItems={async query=>filterSuggestionItems([...getDefaultReactSlashMenuItems(editor).filter(item=>![dictionary.slash_menu.file.title,dictionary.slash_menu.audio.title,dictionary.slash_menu.video.title].includes(item.title)),{title:t('公式'),aliases:['公式','math','formula','latex'],group:t('插入'),onItemClick:()=>insertOrUpdateBlockForSlashMenu(editor,{type:'formula'})}],query)}/><SuggestionMenuController triggerCharacter="[[" getItems={async query=>documents.filter(d=>!d.deletedAt && d.kind!=='folder' && d.title.toLowerCase().includes(query.toLowerCase())).slice(0,20).map(d=>({title:d.title||t('未命名'),onItemClick:()=>editor.insertInlineContent([{type:'docRef',props:{targetId:d.id,label:d.title||t('未命名')}},' '])}))}/></BlockNoteView></>
 }

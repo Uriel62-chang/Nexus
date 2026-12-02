@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import Dexie from 'dexie'
 import { newLiterature } from '../src/data/literature'
 import { validateBackup } from '../src/data/backup'
-import { addDocument, updateDocument, upsertLiterature } from '../src/data/repository'
+import { addDocument, updateDocument, upsertLiterature, exportData, replaceDocuments } from '../src/data/repository'
 import { extractReferences } from '../src/data/references'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, NexusDB, migrateLegacyWeb, init as initializeWeb, makeDoc, makeFolder, move, relocate, plainText, restore, restoreDocuments, save, seedDocuments, trash, purgeDocuments } from '../src/data/db'
@@ -37,3 +37,13 @@ describe('mixed folder and document storage',()=>{
 })
 
 describe('desktop configuration',()=>{it('allows HTML5 drag and drop in the main Windows webview',()=>{const config=JSON.parse(readFileSync('src-tauri/tauri.conf.json','utf8'));expect(config.app.windows[0].dragDropEnabled).toBe(false)})})
+
+it('moving active legacy orphan records clears the orphan marker in both move paths',async()=>{
+ const parent=makeFolder('destination'),a=makeDoc('orphan'),b=makeDoc('orphan 2');a.orphanedParentId=crypto.randomUUID();b.orphanedParentId=crypto.randomUUID();await db.documents.bulkAdd([parent,a,b])
+ await move(a.id,parent.id);await relocate(b.id,parent.id,'inside')
+ const docs=await db.documents.toArray();expect(docs.find(d=>d.id===a.id)?.orphanedParentId).toBeNull();expect(docs.find(d=>d.id===b.id)?.orphanedParentId).toBeNull();expect(()=>validateBackup({schemaVersion:2,documents:docs,literature:[]})).not.toThrow()
+})
+
+it('export rejects invalid trees and restore clears stale backup timestamps',async()=>{const parent=makeFolder('parent'),child=makeDoc('child',parent.id);parent.deletedAt=new Date().toISOString();parent.deletionBatch=crypto.randomUUID();await db.documents.bulkAdd([parent,child]);await expect(exportData()).rejects.toThrow('父节点已删除');await db.documents.clear();await db.settings.bulkPut([{key:'backup.lastCompletedAt',value:'old'},{key:'backup.reminderSince',value:'old'}]);await replaceDocuments([makeDoc('restored')],[]);expect(await db.settings.get('backup.lastCompletedAt')).toBeUndefined();expect(await db.settings.get('backup.reminderSince')).toBeUndefined()})
+
+it('title writes reject a stale expected title without overwriting newer edits',async()=>{const doc=makeDoc('原始标题');await db.documents.add(doc);await updateDocument(doc.id,{title:'第一窗口'},'原始标题');await expect(updateDocument(doc.id,{title:'第二窗口'},'原始标题')).rejects.toThrow('标题版本冲突');expect((await db.documents.get(doc.id))?.title).toBe('第一窗口')})

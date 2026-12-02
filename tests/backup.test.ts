@@ -18,3 +18,12 @@ describe('localized errors',()=>{it('translates longer storage errors without pa
 describe('folder backup compatibility',()=>{
  it('round trips mixed trees and accepts legacy documents while excluding invalid folder targets',()=>{const root=makeFolder('root'),doc=makeDoc('child',root.id),folder=makeFolder('nested',doc.id),legacy=makeDoc('legacy');delete legacy.kind;expect(validateBackup({schemaVersion:1,documents:[legacy]}).documents[0]).toEqual(legacy);const data={schemaVersion:2,documents:[root,doc,folder,legacy],literature:[]};expect(validateBackup(JSON.parse(JSON.stringify(data))).documents).toEqual(data.documents);expect(()=>validateBackup({...data,schemaVersion:1})).toThrow();expect(()=>validateBackup({...data,documents:[{...root,body:[{type:'paragraph',content:'data'}]},doc,folder,legacy]})).toThrow();doc.body=[{type:'paragraph',content:[{type:'docRef',props:{targetId:root.id,label:'root'}}]}];expect(()=>validateBackup(data)).toThrow('引用目标');doc.body=[];expect(()=>validateBackup({...data,literature:[{...newLiterature(),title:'paper',noteId:root.id}]})).toThrow()})
 })
+
+it('rejects active orphan markers and live children of deleted parents',()=>{
+ const parent=makeFolder('deleted'),child=makeDoc('child',parent.id);parent.deletedAt=new Date().toISOString();parent.deletionBatch=crypto.randomUUID()
+ expect(()=>validateBackup({schemaVersion:2,documents:[parent,child]})).toThrow('父节点已删除')
+ child.parentId=null;child.orphanedParentId=parent.id
+ expect(()=>validateBackup({schemaVersion:2,documents:[parent,child]})).toThrow()
+ child.deletedAt=parent.deletedAt;child.deletionBatch=crypto.randomUUID()
+ expect(()=>validateBackup({schemaVersion:2,documents:[parent,child]})).not.toThrow()
+})

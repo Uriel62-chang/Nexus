@@ -24,5 +24,6 @@ export class SaveQueue {
   void task.finally(()=>{if(this.running===task)this.running=null})
   return task
  }
+ discard(){if(this.running)return false;this.clearTimers();this.pending=null;this.status('已保存');return true}
  dispose(){this.clearTimers()}
 }
