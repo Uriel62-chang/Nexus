@@ -32,3 +32,9 @@ it('normalizes old relationship anomalies before enforcing the strict backup rul
  const normalized=normalizeBackup({schemaVersion:2,documents:[parent,child,orphan],literature:[]})
  expect(normalized.repairs).toHaveLength(2);expect(normalized.backup.documents.find(doc=>doc.id===child.id)?.parentId).toBeNull();expect(normalized.backup.documents.find(doc=>doc.id===orphan.id)?.orphanedParentId).toBeNull()
 })
+it('repairs deleted documents whose parent no longer exists',()=>{
+ const missing=crypto.randomUUID(),deleted=makeDoc('deleted');deleted.parentId=missing;deleted.deletedAt=new Date().toISOString();deleted.deletionBatch=crypto.randomUUID()
+ const normalized=normalizeBackup({schemaVersion:2,documents:[deleted],literature:[]})
+ expect(normalized.repairs).toHaveLength(1);expect(normalized.backup.documents[0].parentId).toBeNull();expect(normalized.backup.documents[0].orphanedParentId).toBe(missing)
+ expect(normalizeBackup({schemaVersion:1,documents:[deleted],literature:[]}).backup.documents[0]).not.toHaveProperty('orphanedParentId')
+})

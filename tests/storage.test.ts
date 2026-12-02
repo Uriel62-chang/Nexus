@@ -59,7 +59,7 @@ it('repairs active relationships on startup and reports the change',async()=>{
 it('rejects saves from an older workspace generation after a restore',async()=>{
  const doc=makeDoc('generation');await db.documents.add(doc);await save(doc.id,0,[{content:'first'}],'first',1)
  const nextGeneration=await replaceDocuments([{...doc,body:[],text:'restored',revision:1}],[])
- await expect(save(doc.id,1,[{content:'stale'}],'stale',1)).rejects.toThrow('另一标签页');await expect(updateDocument(doc.id,{title:'stale title'},undefined,1)).rejects.toThrow('另一标签页');await expect(save(doc.id,1,[{content:'fresh'}],'fresh',nextGeneration)).resolves.toBeDefined()
+ await expect(save(doc.id,1,[{content:'stale'}],'stale',1)).rejects.toThrow('其他标签页');await expect(updateDocument(doc.id,{title:'stale title'},undefined,1)).rejects.toThrow('其他标签页');await expect(move(doc.id,null,1)).rejects.toThrow('其他标签页');await expect(trash(doc.id,1)).rejects.toThrow('其他标签页');await expect(replaceDocuments([makeDoc('stale restore')],[],1)).rejects.toThrow('其他标签页');await expect(save(doc.id,1,[{content:'fresh'}],'fresh',nextGeneration)).resolves.toBeDefined()
 })
 it('creating and recovering documents does not depend on unrelated invalid workspace rows',async()=>{
  const bad=makeDoc('bad');bad.body=[null];await db.documents.add(bad)

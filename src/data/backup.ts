@@ -1,6 +1,6 @@
 import { extractReferences, validateReferenceNodes } from './references'
 import { validLiterature, type Literature } from './literature'
-import { repairDocumentRelations } from './repair'
+import { repairDocumentRelations, stripOrphanedParent } from './repair'
 import { isFolder, type Doc } from './db'
 export interface Backup { schemaVersion:1|2; documents:Doc[]; literature:Literature[] }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -41,6 +41,6 @@ export function normalizeBackup(input:unknown):{backup:Backup;repairs:string[]} 
  if(!input||typeof input!=='object')return {backup:validateBackup(input),repairs:[]}
  const source=input as Record<string,unknown>,documents=source.documents
  if(!Array.isArray(documents)||!documents.every(item=>!!item&&typeof item==='object'))return {backup:validateBackup(input),repairs:[]}
- const repaired=repairDocumentRelations(documents as Doc[])
- return {backup:validateBackup({...source,documents:repaired.documents}),repairs:repaired.repairs}
+ const repaired=repairDocumentRelations(documents as Doc[]),repairedDocuments=source.schemaVersion===1?repaired.documents.map(stripOrphanedParent):repaired.documents
+ return {backup:validateBackup({...source,documents:repairedDocuments}),repairs:repaired.repairs}
 }
