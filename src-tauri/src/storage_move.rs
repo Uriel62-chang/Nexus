@@ -102,7 +102,7 @@ fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
 }
 #[tauri::command]
 pub async fn connect_existing_database(app:tauri::AppHandle,path:String)->Result<String,String>{
- tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;let path=connect_existing(&config,Path::new(&path))?;record_last_location(&app_dir,&path)?;Ok(path.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
+ tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;let path=connect_existing(&config,Path::new(&path))?;if let Err(e)=record_last_location(&app_dir,&path){eprintln!("无法记录最近数据位置：{e}")}Ok(path.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
 }
 fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
 
@@ -136,7 +136,7 @@ fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
 #[tauri::command]
 pub async fn move_data_directory(app:tauri::AppHandle,directory:String)->Result<String,String>{
  tauri::async_runtime::spawn_blocking(move||{
-  let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=None;let (app_dir,exe_dir)=app_dirs(&app)?;let (source,_)=database_location(&app_dir,&exe_dir)?;let config=config_target(&app_dir,&exe_dir)?;let path=migrate(&source,&config,Path::new(&directory))?;record_last_location(&app_dir,&path)?;if std::fs::canonicalize(&source).map_err(|e|e.to_string())?!=std::fs::canonicalize(&path).map_err(|e|e.to_string())?{*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=Some((source,path.clone()));}Ok(path.to_string_lossy().into_owned())
+  let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=None;let (app_dir,exe_dir)=app_dirs(&app)?;let (source,_)=database_location(&app_dir,&exe_dir)?;let config=config_target(&app_dir,&exe_dir)?;let path=migrate(&source,&config,Path::new(&directory))?;if let Err(e)=record_last_location(&app_dir,&path){eprintln!("无法记录最近数据位置：{e}")}if std::fs::canonicalize(&source).map_err(|e|e.to_string())?!=std::fs::canonicalize(&path).map_err(|e|e.to_string())?{*PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?=Some((source,path.clone()));}Ok(path.to_string_lossy().into_owned())
  }).await.map_err(|e|e.to_string())?
 }
 
@@ -162,6 +162,10 @@ mod tests{
   let c=Connection::open(&target).unwrap();let read=|id:&str|->Value{serde_json::from_str(&c.query_row("SELECT data FROM documents WHERE id=?1",[id],|r|r.get::<_,String>(0)).unwrap()).unwrap()};
   assert!(read(&child)["parentId"].is_null());assert!(read(&dangling)["parentId"].is_null());assert_eq!(read(&dangling)["orphanedParentId"],json!(missing));assert!(read(&parent)["deletedAt"].is_string());
   assert!(c.query_row("SELECT value FROM settings WHERE key='data.repairReport'",[],|r|r.get::<_,String>(0)).is_ok());drop(c);
+ }
+ #[test] fn connect_accepts_an_empty_version_three_database(){
+  let f=Fixture::new();let target=f.destination.join("empty.sqlite3");let c=Connection::open(&target).unwrap();c.execute_batch("CREATE TABLE documents(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE literature(id TEXT PRIMARY KEY,data TEXT NOT NULL); PRAGMA user_version=3;").unwrap();drop(c);
+  assert_eq!(connect_existing(&f.config,&target).unwrap(),target);let c=Connection::open(&target).unwrap();assert!(c.query_row("SELECT value FROM settings WHERE key='data.relationRepairVersion'",[],|r|r.get::<_,String>(0)).is_ok());assert!(c.query_row("SELECT value FROM settings WHERE key='workspace.generation'",[],|r|r.get::<_,String>(0)).is_ok());drop(c);
  }
  #[test] fn connect_rejects_invalid_content_without_switching(){let f=Fixture::new();let target=f.destination.join("invalid-content.sqlite");std::fs::copy(&f.source,&target).unwrap();let before=std::fs::read(&f.config).unwrap();assert!(connect_existing(&f.config,&target).is_err());assert_eq!(std::fs::read(&f.config).unwrap(),before)}
  #[test] fn connect_rejects_future_version_and_config_failure(){let f=Fixture::new();let target=f.destination.join("nexus.sqlite3");std::fs::copy(&f.source,&target).unwrap();let c=Connection::open(&target).unwrap();c.execute_batch("PRAGMA user_version=4").unwrap();drop(c);let before=std::fs::read(&f.config).unwrap();assert!(connect_existing(&f.config,&target).is_err());assert_eq!(std::fs::read(&f.config).unwrap(),before);let c=Connection::open(&target).unwrap();c.execute_batch("PRAGMA user_version=2").unwrap();drop(c);let contents=std::fs::read(&target).unwrap();assert!(connect_existing(&f.root.join("missing/config"),&target).is_err());assert_eq!(std::fs::read(&target).unwrap(),contents);}
