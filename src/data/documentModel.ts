@@ -1,0 +1,18 @@
+import { extractReferences } from './references'
+
+export interface Doc { kind?:'document'|'folder'; orphanedParentId?:string|null; id:string; parentId:string|null; title:string; body:unknown[]; text:string; order:number; favorite:boolean; createdAt:string; updatedAt:string; deletedAt:string|null; deletionBatch:string|null; revision:number; links?:string[] }
+export type DropPlacement='before'|'after'|'inside'
+const now=()=>new Date().toISOString()
+export function makeDoc(title:string,parentId:string|null=null):Doc { const time=now(); return {kind:'document',id:crypto.randomUUID(),parentId,title,body:[],text:'',order:Date.now(),favorite:false,createdAt:time,updatedAt:time,deletedAt:null,deletionBatch:null,revision:0,links:[]} }
+export function isFolder(doc:Doc):boolean{return doc.kind==='folder'}
+export function makeFolder(title:string,parentId:string|null=null):Doc{return {...makeDoc(title,parentId),kind:'folder'}}
+export function seedDocuments():Doc[] {
+ const welcome=makeDoc('欢迎使用 Nexus');welcome.body=[{type:'heading',props:{level:2},content:'开始使用'},{type:'paragraph',content:'使用 / 插入内容块，按 Ctrl+K 搜索。编辑后自动保存，请定期在设置中导出备份。你的数据保存在本地。'}]
+ const traffic=makeDoc('交通工程'),road=makeDoc('路网拓扑与最短路径',traffic.id),flow=makeDoc('交通流理论',traffic.id),research=makeDoc('科研工作'),reading=makeDoc('文献阅读笔记',research.id),experiment=makeDoc('实验记录模板',research.id),personal=makeDoc('个人工作台')
+ road.body=[{type:'heading',props:{level:2},content:'基本概念'},{type:'paragraph',content:'路网可抽象为有向图 G=(V,E)，边表示路段，路径成本是所经过边成本之和。'},{type:'heading',props:{level:2},content:'Dijkstra 算法'},{type:'codeBlock',content:'初始化起点距离为 0；反复选取未访问的最小距离节点，松弛其出边。'},{type:'checkListItem',content:'检查边权是否非负'}]
+ flow.body=[{type:'heading',props:{level:2},content:'交通流基本变量'},{type:'paragraph',content:'流量 q、密度 k 与速度 v 的基本关系。'},{type:'formula',props:{latex:'q=k\\cdot v'}}]
+ reading.body=[{type:'heading',props:{level:2},content:'文献阅读模板'},{type:'paragraph',content:'题目、作者、问题、方法和主要结论。'},{type:'table',content:{type:'tableContent',headerRows:1,rows:[{cells:['字段','内容']},{cells:['研究问题','待填写']},{cells:['主要结论','待填写'] }]}},{type:'checkListItem',content:'记录值得追问的问题'}]
+ experiment.body=[{type:'heading',props:{level:2},content:'实验记录'},{type:'paragraph',content:'实验目的：'},{type:'paragraph',content:'输入数据与参数：'},{type:'paragraph',content:'结果：'},{type:'paragraph',content:'复现步骤：'}]
+ const docs=[welcome,traffic,road,flow,research,reading,experiment,personal];road.body.push({type:'formula',props:{latex:'\\min \\sum_{(i,j)\\in E} c_{ij}x_{ij}'}});road.body.push({type:'paragraph',content:[{type:'docRef',props:{targetId:flow.id,label:flow.title}},' 与 ',{type:'docRef',props:{targetId:experiment.id,label:experiment.title}}]});flow.body.push({type:'paragraph',content:[{type:'docRef',props:{targetId:road.id,label:road.title}}]});for(const [i,d] of docs.entries()){d.order=i;d.text=plainText(d.body);d.links=extractReferences(d.body)}return docs
+}
+export function plainText(value:unknown):string { if(typeof value==='string') return value; if(Array.isArray(value)) return value.map(plainText).filter(Boolean).join(' '); if(value && typeof value==='object'){const x=value as Record<string,unknown>; const formula=(x.type==='formula'||x.type==='inlineMath')&&x.props&&typeof x.props==='object'?(x.props as Record<string,unknown>).latex:''; const ref=x.type==='docRef'&&x.props&&typeof x.props==='object'?(x.props as Record<string,unknown>).label:''; return [typeof formula==='string'?formula:'',typeof ref==='string'?ref:'',typeof x.text==='string'?x.text:'',plainText(x.content),plainText(x.children),plainText(x.rows),plainText(x.cells)].filter(Boolean).join(' ')} return '' }

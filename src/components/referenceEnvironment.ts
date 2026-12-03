@@ -1,4 +1,4 @@
-import type { Doc } from '../data/db'
+import type { Doc } from '../data/documentModel'
 type Environment={docs:Doc[];open:(id:string)=>void}
 let environment:Environment={docs:[],open:()=>{}}
 const listeners=new Set<()=>void>()

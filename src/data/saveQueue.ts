@@ -1,4 +1,4 @@
-import { plainText, type Doc } from '../data/db'
+import { plainText, type Doc } from '../data/documentModel'
 export type SaveState = '已保存'|'保存中'|'保存失败'
 type Writer=(id:string,revision:number,body:unknown[],text:string)=>Promise<Doc>
 export class SaveQueue {

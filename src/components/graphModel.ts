@@ -1,4 +1,4 @@
-import { isFolder, type Doc } from '../data/db'
+import { isFolder, type Doc } from '../data/documentModel'
 import { extractReferences } from '../data/references'
 export type GraphEdge={source:string;target:string;count:number}
 export type GraphGroup={id:string;title:string;count:number;internal:number}

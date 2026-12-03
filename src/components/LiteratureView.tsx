@@ -2,7 +2,7 @@ import { useTranslation, usePreferences, localizeError } from '../i18n'
 import { useEffect, useState } from 'react'
 import { newLiterature, type Literature, type LiteratureKind, type ReadingStatus } from '../data/literature'
 import { deleteLiterature, listLiterature, upsertLiterature } from '../data/repository'
-import type { Doc } from '../data/db'
+import type { Doc } from '../data/documentModel'
 import { useDialogs } from './DialogProvider'
 import { EmptyState } from './EmptyState'
 export function LiteratureView({documents,generation,onOpen,onError}:{documents:Doc[];generation:number;onOpen:(id:string)=>void;onError:(error:string)=>void}){

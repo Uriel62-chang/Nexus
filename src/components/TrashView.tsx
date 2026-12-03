@@ -1,6 +1,6 @@
 import { useTranslation, usePreferences, localizeError } from '../i18n'
 import { useState } from 'react'
-import { isFolder, type Doc } from '../data/db'
+import { isFolder, type Doc } from '../data/documentModel'
 import { extractReferences } from '../data/references'
 import { listLiterature } from '../data/repository'
 import { useDialogs } from './DialogProvider'

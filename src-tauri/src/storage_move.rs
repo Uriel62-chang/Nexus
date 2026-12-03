@@ -7,7 +7,7 @@ use tauri::Manager;
 use windows_sys::Win32::Storage::FileSystem::{MoveFileW,MoveFileExW,MOVEFILE_REPLACE_EXISTING,MOVEFILE_WRITE_THROUGH};
 
 fn wide(path:&OsStr)->Vec<u16>{path.encode_wide().chain(std::iter::once(0)).collect()}
-fn move_new(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}Ok(())}
+pub(crate) fn move_snapshot_new(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}Ok(())}
 pub(crate) fn replace_config(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}Ok(())}
 struct TempFile(PathBuf);
 impl Drop for TempFile{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
@@ -24,7 +24,7 @@ pub(crate) fn atomic_export(path:&Path,content:&str)->Result<(),String>{
  replace_config(&temp.0,path).map_err(|e|format!("保存文件失败：{e}"))?;Ok(())
 }
 fn verify_database(conn:&Connection)->Result<(),String>{let result:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0)).map_err(|e|format!("数据库校验失败：{e}"))?;if result!="ok"{return Err(format!("数据库完整性检查失败：{result}"))}Ok(())}
-fn config_target(app_dir:&Path,exe_dir:&Path)->Result<PathBuf,String>{
+pub(crate) fn config_target(app_dir:&Path,exe_dir:&Path)->Result<PathBuf,String>{
  let portable=exe_dir.join("storage-location.json");
  match portable.try_exists(){Ok(true)=>return Ok(portable),Err(e)=>return Err(format!("无法检查数据位置配置：{e}")),_=>{}}
  std::fs::create_dir_all(app_dir).map_err(|e|format!("无法访问配置目录：{e}"))?;Ok(app_dir.join("storage-location.json"))
@@ -53,7 +53,7 @@ fn migrate_with_hook(source:&Path,config:&Path,destination_dir:&Path,on_snapshot
  if old_version!=new_version{return Err("数据库副本版本不一致，已取消切换。".into())}
  for table in ["documents","literature","settings"] {let sql=format!("SELECT count(*) FROM {table}");let a:i64=source_guard.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;let b:i64=copy.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;if a!=b{return Err("数据库副本记录数量不一致，已取消切换。".into())}}
  drop(copy);std::fs::OpenOptions::new().write(true).open(&snapshot_temp.0).and_then(|f|f.sync_all()).map_err(|e|format!("无法保存数据库副本：{e}"))?;
- move_new(&snapshot_temp.0,&destination)?;
+ move_snapshot_new(&snapshot_temp.0,&destination)?;
  if let Err(e)=replace_config(&config_temp.0,config){return Err(format!("{e}。新副本保留于 {}，原数据位置未变。",destination.display()))}
  drop(source_guard);Ok(destination)
 }
@@ -104,18 +104,18 @@ fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
 pub async fn connect_existing_database(app:tauri::AppHandle,path:String)->Result<String,String>{
  tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;let path=connect_existing(&config,Path::new(&path))?;if let Err(e)=record_last_location(&app_dir,&path){eprintln!("无法记录最近数据位置：{e}")}Ok(path.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
 }
-fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
+pub(crate) fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
 
 #[tauri::command]
 pub async fn choose_database_file(app:tauri::AppHandle,english:bool)->Result<Option<String>,String>{
  let owner=app.get_webview_window("main").and_then(|window|window.hwnd().ok()).map(|h|h.0 as isize).unwrap_or(0);
  tauri::async_runtime::spawn_blocking(move||std::thread::spawn(move||choose_file(owner,english)).join().map_err(|_|"文件选择线程异常".to_string())?).await.map_err(|e|e.to_string())?
 }
-fn choose_file(owner:isize,english:bool)->Result<Option<String>,String>{
+pub(crate) fn choose_file(owner:isize,english:bool)->Result<Option<String>,String>{
  use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW,CommDlgExtendedError,OPENFILENAMEW,OFN_FILEMUSTEXIST,OFN_PATHMUSTEXIST,OFN_NOCHANGEDIR};
  let mut filename=vec![0u16;32768];
  let title:Vec<u16>=if english{"Choose a Nexus database"}else{"选择 Nexus 数据库文件"}.encode_utf16().chain(std::iter::once(0)).collect();
- let filter:Vec<u16>=if english{"SQLite databases\0*.sqlite;*.sqlite3;*.db\0All files\0*.*\0\0"}else{"SQLite 数据库\0*.sqlite;*.sqlite3;*.db\0所有文件\0*.*\0\0"}.encode_utf16().collect();
+ let filter:Vec<u16>=if english{"Nexus snapshots / SQLite\0*.nexus;*.sqlite;*.sqlite3;*.db\0All files\0*.*\0\0"}else{"Nexus 快照 / SQLite\0*.nexus;*.sqlite;*.sqlite3;*.db\0所有文件\0*.*\0\0"}.encode_utf16().collect();
  let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.hwndOwner=owner as _;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrTitle=title.as_ptr();dialog.lpstrFilter=filter.as_ptr();dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
  if unsafe{GetOpenFileNameW(&mut dialog)}==0 {let error=unsafe{CommDlgExtendedError()};if error==0{return Ok(None)}return Err(format!("文件选择对话框错误：{error}"))}
  let len=filename.iter().position(|&c|c==0).ok_or("文件路径过长")?;String::from_utf16(&filename[..len]).map(Some).map_err(|e|e.to_string())
@@ -125,7 +125,7 @@ pub async fn choose_data_directory(app:tauri::AppHandle,english:bool)->Result<Op
  let owner=app.get_webview_window("main").and_then(|window|window.hwnd().ok()).map(|h|h.0 as isize).unwrap_or(0);
  tauri::async_runtime::spawn_blocking(move||std::thread::spawn(move||choose_folder(owner,english)).join().map_err(|_|"目录选择线程异常".to_string())?).await.map_err(|e|e.to_string())?
 }
-fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
+pub(crate) fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
  use windows_sys::Win32::{System::Com::{CoInitializeEx,CoTaskMemFree,CoUninitialize,COINIT_APARTMENTTHREADED},UI::Shell::{BROWSEINFOW,SHBrowseForFolderW,SHGetPathFromIDListEx,BIF_RETURNONLYFSDIRS,BIF_NEWDIALOGSTYLE,BIF_EDITBOX}};
  let status=unsafe{CoInitializeEx(std::ptr::null(),COINIT_APARTMENTTHREADED as u32)};if status<0{return Err(format!("无法初始化目录选择器：{status:#x}"))}
  struct ComGuard;impl Drop for ComGuard{fn drop(&mut self){unsafe{CoUninitialize()}}}let _guard=ComGuard;

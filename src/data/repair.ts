@@ -1,4 +1,4 @@
-import type { Doc } from './db'
+import type { Doc } from './documentModel'
 
 export interface RelationRepair {
   documents: Doc[]

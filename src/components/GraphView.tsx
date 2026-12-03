@@ -1,7 +1,7 @@
 import { EmptyState } from './EmptyState'
 import { useTranslation, usePreferences } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Doc } from '../data/db'
+import type { Doc } from '../data/documentModel'
 import { buildGraphIndex, localIds, neighbors, pageIds, type GraphEdge } from './graphModel'
 import { computeLayout, radialLayout, clusterLayout, type LayoutPoint } from './graphLayout'
 type Point={x:number;y:number}

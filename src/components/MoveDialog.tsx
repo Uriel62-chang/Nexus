@@ -1,6 +1,6 @@
 import { useTranslation, usePreferences, localizeError } from '../i18n'
 import { useState } from 'react'
-import { isFolder, type Doc } from '../data/db'
+import { isFolder, type Doc } from '../data/documentModel'
 import { NodeIcon } from './NodeIcon'
 
 export function MoveDialog({documents,sourceId,onClose,onMove}:{documents:Doc[];sourceId:string;onClose:()=>void;onMove:(parentId:string|null)=>Promise<void>}) {

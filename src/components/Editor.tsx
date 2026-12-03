@@ -18,7 +18,7 @@ import { inlineMathInput, markInlineMath, restoreInlineMath } from './inlineMath
 import { installFormattingSelectionGuard } from './formattingSelection'
 import { localImageData } from '../data/images'
 import { SaveQueue, type SaveState } from '../data/saveQueue'
-import { makeDoc, isFolder, plainText, type Doc } from '../data/db'
+import { makeDoc, isFolder, plainText, type Doc } from '../data/documentModel'
 import { extractReferences, sanitizeReferences } from '../data/references'
 import { download } from '../data/download'
 import { save, addRecoveryCopy } from '../data/repository'

@@ -2,7 +2,7 @@ import { extractReferences, validateReferenceNodes } from './references'
 import { validLiterature, type Literature } from './literature'
 import { repairDocumentRelations, stripOrphanedParent } from './repair'
 import { validateBlocks } from './bodyValidation'
-import { isFolder, type Doc } from './db'
+import { isFolder, type Doc } from './documentModel'
 export interface Backup { schemaVersion:1|2; documents:Doc[]; literature:Literature[] }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function validateBackup(input:unknown):Backup {
