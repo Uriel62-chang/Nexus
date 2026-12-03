@@ -1,43 +1,40 @@
-import { validateBackup } from './backup'
-import { seedLiterature, validLiterature, type Literature } from './literature'
 import { isTauri, invoke } from '@tauri-apps/api/core'
-import { repairDocumentRelations } from './repair'
-import { extractReferences, sanitizeReferences, validateReferenceNodes } from './references'
-import { validateBlocks } from './bodyValidation'
-import { db, init as webInit, save as webSave, move as webMove, relocate as webRelocate, type DropPlacement, trash as webTrash, restore as webRestore, restoreDocuments as webRestoreDocuments, purgeDocuments as webPurge, seedDocuments, isFolder, assertInitialized, documentIds, legacySnapshot, getWorkspaceGeneration as webGeneration, type Doc } from './db'
-const native=isTauri()
-const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('repository',{operation,payload})
-export const desktop=native
+import * as native from './desktopRepository'
+export const desktop=isTauri()
+// Keep the legacy browser workspace accessible during the snapshot transition,
+// but never load its IndexedDB implementation in the desktop runtime.
+const selected:Promise<typeof native | typeof import('./browserRepository') | typeof import('./testRepository')>=desktop?Promise.resolve(native):import.meta.env.MODE==='ui-shell'?import('./testRepository'):import('./browserRepository')
+function bind<K extends keyof typeof native>(name:K):typeof native[K]{
+ return ((...args:unknown[])=>selected.then(repo=>(repo[name] as (...params:unknown[])=>unknown)(...args))) as typeof native[K]
+}
+export const location=bind('location')
+export const init=bind('init')
+export const listDocuments=bind('listDocuments')
+export const getDocument=bind('getDocument')
+export const addDocument=bind('addDocument')
+export const addRecoveryCopy=bind('addRecoveryCopy')
+export const updateDocument=bind('updateDocument')
+export const getSetting=bind('getSetting')
+export const setSetting=bind('setSetting')
+export const deleteSetting=bind('deleteSetting')
+export const save=bind('save')
+export const move=bind('move')
+export const relocate=bind('relocate')
+export const trash=bind('trash')
+export const restore=bind('restore')
+export const restoreDocuments=bind('restoreDocuments')
+export const purgeDocuments=bind('purgeDocuments')
+export const listLiterature=bind('listLiterature')
+export const upsertLiterature=bind('upsertLiterature')
+export const deleteLiterature=bind('deleteLiterature')
+export const exportData=bind('exportData')
+export const exportRawData=bind('exportRawData')
+export const exportRecoveryData=bind('exportRecoveryData')
+export const initializeExistingWorkspace=bind('initializeExistingWorkspace')
+export const replaceDocuments=bind('replaceDocuments')
+export const getWorkspaceGeneration=bind('getWorkspaceGeneration')
 export const chooseDataDirectory=(english:boolean)=>invoke<string|null>('choose_data_directory',{english})
 export const moveDataDirectory=(directory:string)=>invoke<string>('move_data_directory',{directory})
 export const finishDataMigration=(deleteOriginal:boolean)=>invoke<void>('finish_data_migration',{deleteOriginal})
-export const location=()=>native?call<string>('location'):Promise.resolve('当前浏览器的 IndexedDB')
-export async function init(){if(!native)return webInit();await call('init',{documents:seedDocuments()});const docs=await call<Doc[]>('list');await call('init_literature',{items:seedLiterature(docs.find(d=>d.title==='文献阅读笔记')?.id??null)});return false}
-export const listDocuments=async():Promise<Doc[]>=>{if(native)return call('list');const docs:Doc[]=[];await db.documents.each(doc=>{docs.push({...doc,body:[],links:extractReferences(doc.body)})});return docs}
-export const getDocument=(id:string):Promise<Doc|undefined>=>native?call<Doc|null>('get',{id}).then(x=>x??undefined):db.documents.get(id)
-export const addDocument=async(d:Doc,generation:number=1)=>{if(native)await call('add',{doc:d,generation});else await db.transaction('rw',db.documents,db.settings,async()=>{await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw Error('工作区已在其他标签页恢复，请重新加载');if(d.parentId){const parent=await db.documents.get(d.parentId);if(!parent||parent.deletedAt)throw Error('父文档不存在或已删除')}validateBlocks(d.body);validateReferenceNodes(d.body);for(const target of extractReferences(d.body)){const item=await db.documents.get(target);if(!item||isFolder(item))throw Error('引用目标不存在')}await db.documents.add({...d,links:extractReferences(d.body),order:Date.now()*1000+Math.floor(Math.random()*1000)})})}
-export async function addRecoveryCopy(d:Doc,generation:number=1){if(native){await call('add_recovery',{doc:d,generation});return}await db.transaction('rw',db.documents,db.settings,async()=>{await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw Error('工作区已在其他标签页恢复，请重新加载');if(d.parentId){const parent=await db.documents.get(d.parentId);if(!parent||parent.deletedAt)throw Error('父文档不存在或已删除')}const validIds=new Set((await db.documents.toArray()).filter(item=>!item.deletedAt&&!isFolder(item)).map(item=>item.id)),body=sanitizeReferences(d.body,validIds) as unknown[],copy={...d,body,links:extractReferences(body),order:Date.now()*1000+Math.floor(Math.random()*1000)};validateBlocks(copy.body);validateReferenceNodes(copy.body);await db.documents.add(copy)})}
-export const updateDocument=async(id:string,changes:Partial<Doc>,expectedTitle?:string,generation?:number)=>{if('kind' in changes)throw Error('不支持变更节点类型');if(native)await call('update',{id,changes,expectedTitle,generation});else await db.transaction('rw',db.documents,db.settings,async()=>{await assertInitialized();if(generation!==undefined){const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw Error('工作区已在其他标签页恢复，请重新加载')}if(expectedTitle!==undefined){const current=await db.documents.get(id);if(!current||current.title!==expectedTitle)throw Error('标题版本冲突，请另存为副本')}const allowed:Partial<Doc>={};for(const key of ['title','favorite','updatedAt'] as const)if(changes[key]!==undefined)Object.assign(allowed,{[key]:changes[key]});if(!await db.documents.update(id,allowed))throw Error('文档不存在')})}
-export const getSetting=async(key:string):Promise<string|undefined>=>native?call<string|null>('get_setting',{key}).then(x=>x??undefined):(await db.settings.get(key))?.value
-export const setSetting=async(key:string,value:string)=>{if(native)await call('set_setting',{key,value});else await db.settings.put({key,value})}
-export const deleteSetting=async(key:string)=>{if(native)await call('delete_setting',{key});else await db.settings.delete(key)}
-export const save=(id:string,revision:number,body:unknown[],text:string,generation:number):Promise<Doc>=>native?call('save',{id,revision,body,text,generation}):webSave(id,revision,body,text,generation)
-export const move=(id:string,parentId:string|null,generation:number=1):Promise<void>=>native?call('move',{id,parentId,generation}):webMove(id,parentId,generation)
-export const relocate=(id:string,targetId:string,placement:DropPlacement,generation:number=1):Promise<void>=>native?call('relocate',{id,targetId,placement,generation}):webRelocate(id,targetId,placement,generation)
-export const trash=(id:string,generation:number=1):Promise<void>=>native?call('trash',{id,generation}):webTrash(id,generation)
-export const restore=(id:string,generation:number=1):Promise<void>=>native?call('restore',{id,generation}):webRestore(id,generation)
-export const restoreDocuments=(ids:string[],generation:number=1):Promise<void>=>native?call('restore_documents',{ids,generation}):webRestoreDocuments(ids,generation)
-export const purgeDocuments=(ids:string[],generation:number=1):Promise<void>=>native?call('purge_documents',{ids,generation}):webPurge(ids,generation)
-
-export const listLiterature=():Promise<Literature[]>=>native?call('list_literature'):db.literature.toArray()
-export async function upsertLiterature(item:Literature,generation:number=1){if(native)await call('upsert_literature',{item,generation});else await db.transaction('rw',db.documents,db.literature,db.settings,async()=>{await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw Error('工作区已在其他标签页恢复，请重新加载');const ids=await documentIds();if(!validLiterature(item,ids))throw Error('文献字段无效');await db.literature.put(item)})}
-export async function deleteLiterature(id:string,generation:number=1){if(native)await call('delete_literature',{id,generation});else await db.transaction('rw',db.literature,db.settings,async()=>{await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==generation)throw Error('工作区已在其他标签页恢复，请重新加载');await db.literature.delete(id)})}
-export async function exportData():Promise<{documents:Doc[];literature:Literature[]}>{const data:{documents:Doc[];literature:Literature[]}=native?await call('export_data'):await db.transaction('r',db.documents,db.literature,async()=>({documents:await db.documents.toArray(),literature:await db.literature.toArray()}));const repaired=repairDocumentRelations(data.documents),normalized={documents:repaired.documents,literature:data.literature};validateBackup({schemaVersion:2,...normalized});return normalized}
-export async function exportRawData():Promise<{documents:Doc[];literature:Literature[]}>{return native?await call('export_data'):await db.transaction('r',db.documents,db.literature,async()=>({documents:await db.documents.toArray(),literature:await db.literature.toArray()}))}
-export async function exportRecoveryData():Promise<{documents:Doc[];literature:Literature[]}>{const data=await exportRawData();if(data.documents.length||data.literature.length||native)return data;const legacy=await legacySnapshot();if(legacy&&(legacy.documents.length||legacy.literature.length))return legacy;throw Error('当前工作区为空，没有可导出的原始数据')}
-export async function initializeExistingWorkspace(){if(native){await call('initialize_existing');return}const targetEmpty=!await db.documents.count()&&!await db.literature.count(),legacy=targetEmpty?await legacySnapshot():null;await db.transaction('rw',db.documents,db.settings,db.literature,async()=>{if(await db.settings.get('initialized'))return;let docs=await db.documents.toArray(),literature=await db.literature.toArray();if(!docs.length&&!literature.length&&legacy&&(legacy.documents.length||legacy.literature.length)){docs=legacy.documents;literature=legacy.literature;await db.documents.bulkAdd(docs);await db.literature.bulkAdd(literature)}if(!docs.length&&!literature.length)throw Error('当前工作区为空，没有可初始化的现有数据');const repair=repairDocumentRelations(docs),restored=repair.documents.map(doc=>({...doc,links:extractReferences(doc.body)}));validateBackup({schemaVersion:2,documents:restored,literature});await db.documents.bulkPut(restored);if(repair.repairs.length)await db.settings.put({key:'data.repairReport',value:JSON.stringify({count:repair.repairs.length,at:new Date().toISOString(),details:repair.repairs.slice(0,20)})});await db.settings.bulkPut([{key:'initialized',value:'1'},{key:'literature_initialized',value:'1'},{key:'data.relationRepairVersion',value:'1'}]);if(!await db.settings.get('workspace.generation'))await db.settings.put({key:'workspace.generation',value:'1'})})}
-export async function replaceDocuments(documents:Doc[],literature:Literature[],expectedGeneration:number=1):Promise<number>{const repaired=repairDocumentRelations(documents).documents.map(doc=>({...doc,links:extractReferences(doc.body)}));validateBackup({schemaVersion:2,documents:repaired,literature});if(native)return call<number>('replace_documents',{documents:repaired,literature,generation:expectedGeneration});return db.transaction('rw',db.documents,db.settings,db.literature,async()=>{await assertInitialized();const current=Number((await db.settings.get('workspace.generation'))?.value??1);if(current!==expectedGeneration)throw Error('工作区已在其他标签页恢复，请重新加载');await db.documents.clear();await db.documents.bulkAdd(repaired);await db.literature.clear();await db.literature.bulkAdd(literature);await db.settings.bulkDelete(['current','recent','backup.lastCompletedAt','backup.reminderSince','data.repairReport']);await db.settings.bulkPut([{key:'initialized',value:'1'},{key:'literature_initialized',value:'1'},{key:'data.relationRepairVersion',value:'1'}]);const generation=Number((await db.settings.get('workspace.generation'))?.value??1)+1;await db.settings.put({key:'workspace.generation',value:String(generation)});return generation})}
-export const getWorkspaceGeneration=async():Promise<number>=>{const value=native?await call<number|string|null>('workspace_generation'):await webGeneration(),generation=Number(value??1);return Number.isSafeInteger(generation)&&generation>0?generation:1}
-
 export const chooseDatabaseFile=(english:boolean)=>invoke<string|null>('choose_database_file',{english})
 export const connectExistingDatabase=(path:string)=>invoke<string>('connect_existing_database',{path})

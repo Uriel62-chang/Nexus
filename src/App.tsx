@@ -18,7 +18,7 @@ import { LiteratureView } from './components/LiteratureView'
 import { useDialogs } from './components/DialogProvider'
 import { extractReferences } from './data/references'
 import { normalizeBackup } from './data/backup'
-import { makeDoc, makeFolder, isFolder, plainText, type Doc, type DropPlacement } from './data/db'
+import { makeDoc, makeFolder, isFolder, plainText, type Doc, type DropPlacement } from './data/documentModel'
 import { init, move, relocate, restore, restoreDocuments, trash, purgeDocuments, listDocuments, getDocument, addDocument, updateDocument, getSetting, setSetting, deleteSetting, desktop, location, chooseDataDirectory, moveDataDirectory, finishDataMigration, chooseDatabaseFile, connectExistingDatabase, replaceDocuments, exportData, exportRawData, exportRecoveryData, initializeExistingWorkspace, getWorkspaceGeneration } from './data/repository'
 import './App.css'
 

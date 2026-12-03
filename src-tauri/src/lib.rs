@@ -4,6 +4,8 @@ use tauri::Manager;
 use std::{collections::{HashMap,HashSet,BTreeSet}, io::Write, time::Duration};
 mod storage_move;
 mod snapshot;
+#[cfg(test)]
+mod history;
 static STORAGE_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
