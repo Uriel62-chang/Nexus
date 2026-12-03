@@ -4,6 +4,7 @@ import { seedDocuments, type Doc, type DropPlacement } from './documentModel'
 import { validateBackup } from './backup'
 import { repairDocumentRelations } from './repair'
 import { extractReferences } from './references'
+import type { HistoryMeta, HistoryPreview, HistoryReason, HistoryRestoreResult } from './historyModel'
 const call=<T>(operation:string,payload:unknown={}):Promise<T>=>invoke('repository',{operation,payload})
 export const location=()=>call<string>('location')
 export async function init(){await call('init',{documents:seedDocuments()});const docs=await call<Doc[]>('list');await call('init_literature',{items:seedLiterature(docs.find(d=>d.title==='文献阅读笔记')?.id??null)});return false}
@@ -31,3 +32,7 @@ export const exportRecoveryData=exportRawData
 export async function initializeExistingWorkspace(){await call('initialize_existing')}
 export async function replaceDocuments(documents:Doc[],literature:Literature[],expectedGeneration:number=1):Promise<number>{const repaired=repairDocumentRelations(documents).documents.map(doc=>({...doc,links:extractReferences(doc.body)}));validateBackup({schemaVersion:2,documents:repaired,literature});return call('replace_documents',{documents:repaired,literature,generation:expectedGeneration})}
 export async function getWorkspaceGeneration():Promise<number>{const value=await call<number|string|null>('workspace_generation'),generation=Number(value??1);return Number.isSafeInteger(generation)&&generation>0?generation:1}
+export const listHistory=(documentId:string,generation=1):Promise<HistoryMeta[]>=>call('history_list',{documentId,generation})
+export const previewHistory=(documentId:string,id:string,generation=1):Promise<HistoryPreview|undefined>=>call<HistoryPreview|null>('history_preview',{documentId,id,generation}).then(value=>value??undefined)
+export const recordHistory=(documentId:string,reason:HistoryReason,generation=1):Promise<boolean>=>call('history_record',{documentId,reason,generation})
+export const restoreHistory=(documentId:string,id:string,revision:number,title:string,generation=1):Promise<HistoryRestoreResult>=>call('history_restore',{documentId,id,revision,title,generation})
