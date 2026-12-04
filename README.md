@@ -2,62 +2,75 @@
   <img src="public/nexus-light.png" alt="Nexus 图标" width="88" />
   <h1>Nexus</h1>
   <p><strong>把文档、文献与想法，组织在同一个本地工作空间。</strong></p>
-  <p>Windows 桌面应用 · 本地存储 · 开发中</p>
   <p>
-    <a href="#功能">功能</a> ·
-    <a href="#从源码构建">从源码构建</a> ·
-    <a href="#数据与备份">数据与备份</a> ·
-    <a href="#参与开发">参与开发</a>
+    <img alt="版本 0.1.0" src="https://img.shields.io/badge/version-0.1.0-345d7b" />
+    <img alt="支持平台 Windows" src="https://img.shields.io/badge/platform-Windows-547a96" />
+    <img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-6b8a9f" />
   </p>
+  <p><a href="#功能">功能</a> · <a href="#快速上手">快速上手</a> · <a href="#从源码构建">源码构建</a> · <a href="#数据与备份">数据与备份</a></p>
 </div>
 
-![Nexus 文档编辑界面](screenshots/main.png)
+![Nexus 的文档编辑界面：层级知识库、笔记、公式与反向链接](screenshots/main.png)
 
-Nexus 是一个面向个人学习与研究的知识工作空间。用文档记录内容，用目录整理资料，通过引用和关系图连接想法，再把文献与笔记放在一起管理。
+Nexus 是一个面向个人学习与研究的本地知识工作空间，将文档组织、文献管理和知识关联放在同一个桌面应用中。你可以用它整理课程笔记、阅读文献、记录实验，或维护自己的知识库。
 
-> 当前版本为 **0.1.0**，以源码形式提供。仅支持 Windows；部分真实桌面交互和异常场景尚未完成验收。请定期将备份保存到其他位置。
+> **开发状态**：当前为 0.1.0，以源码形式提供，仅支持 Windows。部分真实桌面交互和异常场景尚未完成验收。数据默认不加密，请定期将备份保存到其他位置。
 
 ## 功能
 
-**书写与组织**
+### 结构化文档与块编辑
 
-- 文档与目录可以互相嵌套、拖动排序，通过搜索、大纲和反向链接浏览内容。
-- 块编辑器支持标题、列表、表格、代码块、数学公式、图片和文档引用。
-- 支持单篇文档历史版本、回收站恢复，以及简体中文 / English、浅色 / 深色界面。
+文档和目录可以相互嵌套、拖动排序。使用块编辑器记录标题、列表、任务、表格、代码、图片和数学公式；输入 `[[` 可以引用其他文档。编辑器提供大纲、反向链接、搜索和单篇文档历史。
 
-**连接与研究**
+### 知识关联与关系图
 
-- 关系图基于文档中的实际引用，支持查看局部关联与全局概览。
-- 文献库支持阅读状态、筛选、年份排序和关联笔记。
+文档引用将笔记连接起来，反向链接帮助查看哪些文档引用了当前内容。关系图基于实际引用提供局部关系、全局概览和分支视图，支持搜索、缩放、拖动节点及双击打开文档。节点较多时会分页显示。
 
-**保存与导出**
+![基于文档引用生成的关系图](screenshots/graph.png)
 
-- 工作区使用本地 SQLite 数据库，支持快照备份、恢复和数据救援。
-- 文档和目录支持 Markdown 导出，可保留下级内容的组织层级。
+### 文献管理
+
+在文献库记录标题、作者、年份和类型，用阅读状态、搜索与筛选整理条目，并将文献关联到阅读笔记。当前不提供内置 PDF 阅读器、DOI 自动检索或引文格式生成。
+
+### 工作台与检索
+
+从工作台继续最近编辑的文档；通过侧栏搜索或 `Ctrl+K` 查找文档，按标题、正文或位置缩小范围。
 
 <details>
-<summary>查看关系图与搜索界面</summary>
+<summary>查看搜索界面</summary>
 <br />
 
-![关系图](screenshots/graph.png)
-
-![搜索](screenshots/search.png)
+![按内容搜索知识库文档](screenshots/search.png)
 
 </details>
 
-截图使用模拟数据。
+### 本地数据与内容导出
+
+工作区保存在本地 SQLite 数据库中，可创建快照并从备份或本地恢复记录恢复。文档和目录支持 Markdown 导出，目录导出保留子节点层级。
+
+![从知识库选择 Markdown 导出](screenshots/export.png)
+
+以上截图来自 UI 测试壳的实际界面，使用演示数据；不代表真实桌面文件对话框已完成验收。
+
+## 学习与研究工作流
+
+1. 在文献库登记阅读资料，创建并关联阅读笔记。
+2. 用目录和文档组织课程知识、研究问题或实验记录。
+3. 在笔记中引用相关文档，通过反向链接、关系图和搜索回顾联系。
+4. 按需要创建工作区快照，或导出 Markdown 内容。
+
+## 快速上手
+
+目前没有提供可核实的安装包下载地址，请先[从源码构建](#从源码构建)。在新用户的数据目录中首次运行时，应用会创建本地工作区并提供示例内容。
+
+1. 在知识库点击 **新建**，选择文档或目录。
+2. 在文档中输入内容，输入 `[[` 搜索并引用另一篇文档。
+3. 使用侧栏搜索、右侧大纲或关系图浏览内容。
+4. 在 **设置 → 备份与恢复** 中创建工作区快照。
 
 ## 从源码构建
 
-### 环境要求
-
-- Windows、[Node.js 24 LTS](https://nodejs.org/) 和 npm。
-- [Rust stable](https://www.rust-lang.org/tools/install) 与 Windows MSVC 工具链；Visual Studio C++ Build Tools 需要安装“使用 C++ 的桌面开发”工作负载。
-- Microsoft Edge WebView2 Runtime。Windows 11 通常已安装；详见 [Tauri 前置要求](https://v2.tauri.app/start/prerequisites/)。
-
-首次安装和构建可能需要访问 npm、crates.io 与 Rust 工具链下载源。macOS 和 Linux 尚未适配。
-
-### 构建桌面程序
+需要 Windows、Node.js 24 LTS 和 npm、Rust stable 与 Windows MSVC 工具链，以及 Microsoft Edge WebView2 Runtime。Visual Studio C++ Build Tools 需安装“使用 C++ 的桌面开发”工作负载；详见 [Tauri 前置要求](https://v2.tauri.app/start/prerequisites/)。首次安装依赖可能需要访问 npm、crates.io 和 Rust 工具链下载源。
 
 在项目根目录的 PowerShell 中运行：
 
@@ -66,33 +79,52 @@ npm ci
 npm run tauri -- build --no-bundle
 ```
 
-构建完成后，程序位于：
+构建完成后，程序位于 `src-tauri/target/release/nexus.exe`；首次编译 Rust 依赖可能耗时较长。此命令不生成安装包。
 
-```text
-src-tauri/target/release/nexus.exe
+普通 debug 构建被设计为拒绝启动，避免误用正式工作区。Vite 开发服务器用于浏览器 UI 测试，不是正式工作区：
+
+```powershell
+npm run dev
 ```
 
-首次构建需要编译 Rust 依赖，可能耗时较长。上述命令不生成安装包。正式程序使用当前 Windows 用户的数据目录；普通 debug 构建会拒绝启动，以避免开发时误用正式工作区。
+真实桌面开发测试应使用隔离构建，并指定独立、非正式数据目录：
+
+```powershell
+npm run tauri:test:build
+$testRoot = Join-Path (Get-Location) "src-tauri/target/test-isolation-runs/my-run"
+npm run tauri:test:prepare -- -Root $testRoot
+npm run tauri:test:run -- -Root $testRoot
+```
+
+脚本需要可用的 PowerShell 和 Windows 桌面环境；不应使用正式数据库作为测试数据。
 
 ## 数据与备份
 
-默认数据库位于 `%APPDATA%/app.nexus.local/nexus.sqlite3`，实际路径可在设置中查看，也可以迁移到其他目录。数据默认不加密；图片以内嵌形式存储，会增加数据库和备份体积。
+默认数据库位置为 `%APPDATA%/app.nexus.local/nexus.sqlite3`，实际位置可在设置中查看或迁移。图片以内嵌形式保存，可能增加数据库和快照大小。
 
-在 **设置 → 备份与恢复** 中，可以创建 `.nexus` 工作区快照。快照包含文档历史并带有 SHA-256 完整性校验；恢复前会检查并复制数据。建议将重要备份保存在不同磁盘，并定期验证。文档虽会自动保存，断电或强制关闭仍可能丢失尚未写入的更改。
+“立即备份”创建带 SHA-256 完整性校验的 `.nexus` 快照，包含工作区内容和文档历史。校验用于发现内容变化，不证明文件来源，也不提供加密。建议将重要备份另存到不同磁盘并定期验证；断电或强制关闭仍可能丢失尚未写入的更改。
 
-单篇文档历史与工作区快照是两个独立功能。恢复历史版本前，应用会尝试保存当前版本；如果保存失败，恢复仍会继续并显示警告。“数据救援”中的不含历史备份和未经校验的原始数据导出有不同用途，请按界面提示操作。
+Markdown 适合阅读和迁移内容，但可能损失部分格式，也不包含文献关联或历史版本，不能代替工作区快照。[了解数据、备份与恢复的细节](docs/DATA_AND_BACKUP.md)。
 
-恢复产物的自动清理只处理受当前 Windows 用户保护的清单中登记、且身份与内容未改变的文件；未登记的旧文件和原始救援目录会保留。该清单不构成对同一账户下恶意程序的安全边界。
+## 技术栈
 
-## 导出 Markdown
+| 领域 | 实现 |
+| --- | --- |
+| 桌面与原生端 | Tauri 2、Rust、Windows API |
+| 前端 | React、TypeScript、Vite；React 状态与 Context |
+| 编辑器 | BlockNote、ProseMirror、KaTeX |
+| 关系图 | SVG、Web Worker 布局计算 |
+| 本地存储 | SQLite（rusqlite） |
+| 测试 | Vitest、Playwright、Rust 单元测试 |
 
-在知识库中右键文档或目录，选择 **导出 → Markdown**。单篇文档导出为 `.md` 文件；目录或带下级内容的文档导出为保留层级的文件夹。有子节点的文档会生成同级的 Markdown 文件和同名文件夹。
+## 当前状态与限制
 
-目录导出会将内嵌图片放入 `assets`，并将范围内的文档引用转换为相对链接；范围外的引用保留文字并给出提示。同名目标目录不会被覆盖，非法或重复名称可能会调整。
+- 仅支持 Windows；macOS、Linux 尚未适配。当前以源码形式提供，未提供可核实的发布下载链接。
+- 工作区数据默认不加密；自动化测试不能代替原生文件选择器、输入法和恢复流程的真实桌面验收。
+- 关系图会按页面限制可见节点数量；大规模工作区的体验仍需进一步验证。
+- 不提供 PDF / Word 导出、内置 PDF 阅读器、DOI 自动检索和引文格式生成。
 
-Markdown 导出可能无法保留全部编辑器格式，也不包含文档历史和文献关联等完整工作区数据，不能代替工作区快照。目前不提供 PDF 或 Word 导出。
-
-## 参与开发
+## 开发与测试
 
 ```powershell
 npm run typecheck
@@ -105,9 +137,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-isolati
 npm run build
 ```
 
-Vite 浏览器模式和 UI 测试壳使用可丢弃的模拟数据，不是正式数据工作区。真实桌面交互测试可用 `npm run tauri:test:build` 构建隔离程序，并使用 `npm run tauri:test:prepare -- -Root <测试目录>` 和 `npm run tauri:test:run -- -Root <测试目录>` 准备、启动隔离环境；不要使用正式数据库作为测试数据。`tests/legacy` 是已停用的旧浏览器测试；自动化测试不能代替真实 Windows 文件选择器、输入法和恢复流程的操作验收。
-
-提交修改前，请移除个人文档、数据库、备份和敏感信息。
+UI 测试壳使用可丢弃的模拟数据，不连接正式数据库。`tests/legacy` 中保留的旧浏览器测试不属于当前测试集。提交问题或代码时，请移除个人文档、数据库、备份和其他敏感信息。
 
 ## 许可证
 
