@@ -328,6 +328,15 @@ pub async fn save_raw_database(app:tauri::AppHandle,english:bool)->Result<Option
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test] fn snapshot_preserves_optional_pdf_path_without_needing_the_file(){
+  let dir=std::env::temp_dir().join(format!("nexus-pdf-snapshot-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).unwrap();
+  let source=dir.join("source.sqlite3");v4_source(&source);let c=Connection::open(&source).unwrap();let id=uuid::Uuid::new_v4().to_string();
+  let item=json!({"id":id,"title":"示例文献","authors":"A","year":2024,"status":"未读","kind":"论文","noteId":null,"pdfPath":"C:\\Papers\\missing.pdf","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"});
+  c.execute("INSERT INTO literature(id,data) VALUES(?1,?2)",params![id,item.to_string()]).unwrap();drop(c);
+  let snapshot=dir.join("backup.nexus");save(&source,&snapshot).unwrap();assert_eq!(inspect(&snapshot).unwrap()["literature"],1);
+  let current=dir.join("current.sqlite3");v4_source(&current);let config=dir.join("config.json");let restored=restore_copy(&snapshot,&hash(&snapshot).unwrap(),&current,&config,&dir).unwrap();
+  let restored_conn=Connection::open(&restored).unwrap();let data:String=restored_conn.query_row("SELECT data FROM literature WHERE id=?1",[id],|r|r.get(0)).unwrap();assert_eq!(serde_json::from_str::<Value>(&data).unwrap()["pdfPath"],json!("C:\\Papers\\missing.pdf"));drop(restored_conn);fs::remove_dir_all(dir).unwrap();
+ }
  #[test] fn saving_snapshot_refuses_to_overwrite_existing_file(){
   let dir=std::env::temp_dir().join(format!("nexus-no-overwrite-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).unwrap();
   let source=dir.join("source.sqlite3");v4_source(&source);let target=dir.join("backup.nexus");fs::write(&target,b"existing backup").unwrap();

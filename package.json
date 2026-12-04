@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test:e2e": "playwright test --config=playwright.ui-shell.config.ts",
-    "test": "vitest run tests/backup.test.ts tests/saveQueue.test.ts tests/graphModel.test.ts tests/displayPath.test.ts",
+    "test": "vitest run tests/backup.test.ts tests/saveQueue.test.ts tests/graphModel.test.ts tests/displayPath.test.ts tests/historyDiff.test.ts",
     "tauri": "tauri",
     "test:ui-shell": "playwright test --config=playwright.ui-shell.config.ts",
     "tauri:test:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-isolated-test.ps1",

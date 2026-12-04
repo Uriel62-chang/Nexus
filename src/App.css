@@ -254,3 +254,5 @@
 
 /* Keep app dialogs above graph controls and detail panels. */
 .overlay{z-index:1200}
+
+.pdf-link-field small{display:block;overflow-wrap:anywhere;color:var(--text-muted,#8594a3);line-height:1.5}.pdf-link-actions{display:flex;gap:8px;margin:8px 0}.literature-pdf-link{display:block;border:0;background:none;padding:4px 0;color:#477b9e;font-size:12px;cursor:pointer;text-align:left}.literature-pdf-link:hover{text-decoration:underline}
