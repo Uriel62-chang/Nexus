@@ -26,3 +26,36 @@ dist-ssr
 test-results
 playwright-report
 
+# Local workspaces, snapshots and machine-specific configuration
+*.nexus
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+Nexus-原始救援-*/
+storage-location.json
+.nexus-restore-artifacts.*
+.nexus-last-location.json
+.nexus-database-initialized
+.env
+.env.*
+!.env.example
+
+# Local handoffs and release audits can contain machine-specific paths
+/HANDOFF_*.md
+/FORMAL_STATE_AUDIT_*.md
+/FINAL_RELEASE_*.md
+
+
+# Local development notes (not distributed)
+/CONTRIBUTING.md
+/TEST_ISOLATION.md
+/tests/legacy/README.md

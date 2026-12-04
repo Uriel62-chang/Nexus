@@ -14,8 +14,8 @@ export const addDocument=async(doc:Doc,generation:number=1)=>{await call('add',{
 export const addRecoveryCopy=async(doc:Doc,generation:number=1)=>{await call('add_recovery',{doc,generation})}
 export const updateDocument=async(id:string,changes:Partial<Doc>,expectedTitle?:string,generation?:number)=>{if('kind' in changes)throw Error('不支持变更节点类型');await call('update',{id,changes,expectedTitle,generation})}
 export const getSetting=(key:string):Promise<string|undefined>=>call<string|null>('get_setting',{key}).then(x=>x??undefined)
-export const setSetting=async(key:string,value:string)=>{await call('set_setting',{key,value})}
-export const deleteSetting=async(key:string)=>{await call('delete_setting',{key})}
+export const setSetting=async(key:string,value:string,generation:number)=>{await call('set_setting',{key,value,generation})}
+export const deleteSetting=async(key:string,generation:number)=>{await call('delete_setting',{key,generation})}
 export const save=(id:string,revision:number,body:unknown[],text:string,generation:number):Promise<Doc>=>call('save',{id,revision,body,text,generation})
 export const move=(id:string,parentId:string|null,generation:number=1):Promise<void>=>call('move',{id,parentId,generation})
 export const relocate=(id:string,targetId:string,placement:DropPlacement,generation:number=1):Promise<void>=>call('relocate',{id,targetId,placement,generation})

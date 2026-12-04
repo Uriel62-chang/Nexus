@@ -293,7 +293,6 @@ This file records production and Windows native dependencies resolved by the pro
 | npm | commander | 15.1.0 | MIT | git+https://github.com/tj/commander.js.git | [04512a63dce4d2d5](#license-04512a63dce4d2d5) |
 | npm | csstype | 3.2.4 | MIT | https://github.com/frenic/csstype | [11d55bd4541c75ee](#license-11d55bd4541c75ee) |
 | npm | detect-node-es | 1.1.0 | MIT | https://github.com/thekashey/detect-node | [54b32293ea560d22](#license-54b32293ea560d22) |
-| npm | dexie | 4.4.7 | Apache-2.0 | https://github.com/dexie/Dexie.js.git | [cb5e8e7e5f4a3988](#license-cb5e8e7e5f4a3988) |
 | npm | fast-deep-equal | 3.1.3 | MIT | git+https://github.com/epoberezkin/fast-deep-equal.git | [7bf9b2de73a6b356](#license-7bf9b2de73a6b356) |
 | npm | fast-equals | 5.4.6 | MIT | git+https://github.com/planttheidea/fast-equals.git | [c0af1c3e74a891b4](#license-c0af1c3e74a891b4) |
 | npm | frimousse | 0.4.0 | MIT | git+https://github.com/liveblocks/frimousse.git | [ea04001b6df77750](#license-ea04001b6df77750) |

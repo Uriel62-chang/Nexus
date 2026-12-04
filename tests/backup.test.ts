@@ -1,6 +1,6 @@
 import { localizeError } from '../src/i18n'
 import { describe, expect, it } from 'vitest'
-import { makeDoc, makeFolder } from '../src/data/db'
+import { makeDoc, makeFolder } from '../src/data/documentModel'
 import { newLiterature } from '../src/data/literature'
 import { normalizeBackup, validateBackup } from '../src/data/backup'
 describe('backup validation',()=>{

@@ -6,14 +6,18 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:final": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-final.ps1",
+    "clean:app-exes": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/clean-app-exes.ps1",
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test:e2e": "playwright test tests/workspace.spec.ts",
-    "test": "vitest run tests/storage.test.ts tests/backup.test.ts tests/saveQueue.test.ts tests/graphModel.test.ts",
+    "test:e2e": "playwright test --config=playwright.ui-shell.config.ts",
+    "test": "vitest run tests/backup.test.ts tests/saveQueue.test.ts tests/graphModel.test.ts tests/displayPath.test.ts",
     "tauri": "tauri",
-    "test:performance": "playwright test tests/performance.spec.ts",
-    "test:ui-shell": "playwright test --config=playwright.ui-shell.config.ts"
+    "test:ui-shell": "playwright test --config=playwright.ui-shell.config.ts",
+    "tauri:test:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-isolated-test.ps1",
+    "tauri:test:prepare": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-isolated-run.ps1",
+    "tauri:test:run": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-isolated-test.ps1"
   },
   "dependencies": {
     "@blocknote/core": "^0.57.0",
@@ -25,7 +29,6 @@
     "@shikijs/langs": "^4.6.0",
     "@shikijs/themes": "^4.6.0",
     "@tauri-apps/api": "2.12.5",
-    "dexie": "^4.4.7",
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
     "prosemirror-history": "^1.5.2",
@@ -42,10 +45,13 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "fake-indexeddb": "^6.2.8",
     "oxlint": "^1.94.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   }
 }

@@ -1,9 +1,8 @@
 import { isTauri, invoke } from '@tauri-apps/api/core'
 import * as native from './desktopRepository'
 export const desktop=isTauri()
-// Keep the legacy browser workspace accessible during the snapshot transition,
-// but never load its IndexedDB implementation in the desktop runtime.
-const selected:Promise<typeof native | typeof import('./browserRepository') | typeof import('./testRepository')>=desktop?Promise.resolve(native):import.meta.env.MODE==='ui-shell'?import('./testRepository'):import('./browserRepository')
+// The disposable adapter is bundled only in the explicitly selected UI-shell build.
+const selected:Promise<typeof native | typeof import('./testRepository')>=import.meta.env.MODE==='ui-shell'&&!desktop?import('./testRepository'):desktop?Promise.resolve(native):Promise.reject(new Error('Nexus 需要在桌面应用中运行'))
 function bind<K extends keyof typeof native>(name:K):typeof native[K]{
  return ((...args:unknown[])=>selected.then(repo=>(repo[name] as (...params:unknown[])=>unknown)(...args))) as typeof native[K]
 }
@@ -40,5 +39,3 @@ export const restoreHistory=bind('restoreHistory')
 export const chooseDataDirectory=(english:boolean)=>invoke<string|null>('choose_data_directory',{english})
 export const moveDataDirectory=(directory:string)=>invoke<string>('move_data_directory',{directory})
 export const finishDataMigration=(deleteOriginal:boolean)=>invoke<void>('finish_data_migration',{deleteOriginal})
-export const chooseDatabaseFile=(english:boolean)=>invoke<string|null>('choose_database_file',{english})
-export const connectExistingDatabase=(path:string)=>invoke<string>('connect_existing_database',{path})

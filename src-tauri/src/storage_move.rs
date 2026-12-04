@@ -1,4 +1,6 @@
-use super::{all_docs, all_literature, database_location, ensure_relation_repair_marker, ensure_workspace_generation, open_database, record_last_location, repair_document_relations, validate_documents, validate_literature, write_doc, write_repair_report, STORAGE_LOCK};
+use super::{database_location, open_database, record_last_location, STORAGE_LOCK};
+#[cfg(test)]
+use super::{all_docs, all_literature, ensure_relation_repair_marker, ensure_workspace_generation, repair_document_relations, validate_documents, validate_literature, write_doc, write_repair_report};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::json;
 use std::{ffi::OsStr, io::{Read,Write}, os::windows::{ffi::OsStrExt,fs::OpenOptionsExt,io::AsRawHandle}, path::{Path,PathBuf}, time::Duration};
@@ -7,41 +9,57 @@ use tauri::Manager;
 use windows_sys::Win32::Storage::FileSystem::{MoveFileW,MoveFileExW,MOVEFILE_REPLACE_EXISTING,MOVEFILE_WRITE_THROUGH};
 
 fn wide(path:&OsStr)->Vec<u16>{path.encode_wide().chain(std::iter::once(0)).collect()}
-pub(crate) fn move_snapshot_new(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}Ok(())}
-pub(crate) fn replace_config(from:&Path,to:&Path)->Result<(),String>{if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}Ok(())}
+pub(crate) fn move_snapshot_new(from:&Path,to:&Path)->Result<(),String>{
+ let (to,guard)=crate::isolation::guard_write_target(to,"snapshot destination")?;
+ let from=crate::isolation::confine_file(from,"snapshot source")?;
+ if unsafe{MoveFileW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr())}==0{return Err(format!("无法创建目标数据库 {}：{}",to.display(),std::io::Error::last_os_error()))}
+ drop(guard);Ok(())
+}
+pub(crate) fn replace_config(from:&Path,to:&Path)->Result<(),String>{
+ let (to,guard)=crate::isolation::guard_write_target(to,"configuration target")?;
+ let from=crate::isolation::confine_file(from,"configuration temporary file")?;
+ if unsafe{MoveFileExW(wide(from.as_os_str()).as_ptr(),wide(to.as_os_str()).as_ptr(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)}==0{return Err(format!("无法更新数据位置配置：{}",std::io::Error::last_os_error()))}
+ drop(guard);Ok(())
+}
 struct TempFile(PathBuf);
 impl Drop for TempFile{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
 fn reserve(dir:&Path,kind:&str)->Result<(TempFile,std::fs::File),String>{
- let path=dir.join(format!(".nexus-{kind}-{}",uuid::Uuid::new_v4()));
+ let dir=crate::isolation::confine_directory(dir,"temporary file directory")?;
+ let path=crate::isolation::confine_write_target(&dir.join(format!(".nexus-{kind}-{}",uuid::Uuid::new_v4())),"temporary file")?;
  let file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|format!("无法在 {} 创建临时文件：{e}",dir.display()))?;Ok((TempFile(path),file))
 }
 pub(crate) fn atomic_export(path:&Path,content:&str)->Result<(),String>{
+ let path=crate::isolation::confine_write_target(path,"export target")?;
  let dir=path.parent().filter(|p|!p.as_os_str().is_empty()).ok_or("保存目录无效")?;
  let (temp,mut file)=reserve(dir,"export")?;
  file.write_all(content.as_bytes()).and_then(|_|file.sync_all()).map_err(|e|format!("写入备份失败：{e}"))?;drop(file);
  let saved=std::fs::read(&temp.0).map_err(|e|format!("校验备份失败：{e}"))?;
  if saved!=content.as_bytes(){return Err("备份校验失败，原文件未改变".into())}
- replace_config(&temp.0,path).map_err(|e|format!("保存文件失败：{e}"))?;Ok(())
+ replace_config(&temp.0,&path).map_err(|e|format!("保存文件失败：{e}"))?;Ok(())
 }
 fn verify_database(conn:&Connection)->Result<(),String>{let result:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0)).map_err(|e|format!("数据库校验失败：{e}"))?;if result!="ok"{return Err(format!("数据库完整性检查失败：{result}"))}Ok(())}
 fn verify_history(conn:&Connection,version:i64)->Result<u64,String>{if version<4{let unexpected:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_versions')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if unexpected{return Err("数据库版本与历史版本表不一致".into())}return Ok(0)}crate::history::verify_schema(conn)?;crate::history::validate_contents(conn)}
 pub(crate) fn config_target(app_dir:&Path,exe_dir:&Path)->Result<PathBuf,String>{
  let portable=exe_dir.join("storage-location.json");
- match portable.try_exists(){Ok(true)=>return Ok(portable),Err(e)=>return Err(format!("无法检查数据位置配置：{e}")),_=>{}}
- std::fs::create_dir_all(app_dir).map_err(|e|format!("无法访问配置目录：{e}"))?;Ok(app_dir.join("storage-location.json"))
+ match portable.try_exists(){Ok(true)=>return crate::isolation::confine_write_target(&portable,"portable storage-location config"),Err(e)=>return Err(format!("无法检查数据位置配置：{e}")),_=>{}}
+ let app_dir=crate::isolation::ensure_dir_all(app_dir,"application data for storage-location config")?;
+ Ok(app_dir.join("storage-location.json"))
 }
 fn migrate(source:&Path,config:&Path,destination_dir:&Path)->Result<PathBuf,String>{migrate_with_hook(source,config,destination_dir,||Ok(()))}
 fn migrate_with_hook(source:&Path,config:&Path,destination_dir:&Path,on_snapshot:impl FnOnce()->Result<(),String>)->Result<PathBuf,String>{
  if !destination_dir.is_absolute() || !destination_dir.is_dir(){return Err("请选择有效的绝对目录".into())}
- let destination=destination_dir.join("nexus.sqlite3");
- let source_real=std::fs::canonicalize(source).map_err(|e|format!("无法访问原数据库：{e}"))?;
+ let destination_dir=crate::isolation::confine_directory(destination_dir,"migration destination directory")?;
+ let source=crate::isolation::confine_file(source,"migration source database")?;
+ let destination=crate::isolation::confine_write_target(&destination_dir.join("nexus.sqlite3"),"migration destination database")?;
+ let source_real=std::fs::canonicalize(&source).map_err(|e|format!("无法访问原数据库：{e}"))?;
  if destination.try_exists().map_err(|e|e.to_string())? {let dest_real=std::fs::canonicalize(&destination).map_err(|e|e.to_string())?;if dest_real==source_real{return Ok(source.to_path_buf())}return Err("目标目录已存在 nexus.sqlite3，请选择其他目录；现有文件未被覆盖。".into())}
+ let config=crate::isolation::confine_write_target(config,"migration storage-location config")?;
  let config_dir=config.parent().ok_or("数据位置配置目录无效")?;
  let (config_temp,mut config_file)=reserve(config_dir,"storage-config")?;
  let content=serde_json::to_vec(&json!({"databasePath":destination.to_str().ok_or("目标路径包含无效字符")?})).map_err(|e|e.to_string())?;
  config_file.write_all(&content).and_then(|_|config_file.sync_all()).map_err(|e|format!("无法写入数据位置配置：{e}"))?;drop(config_file);
- let (snapshot_temp,snapshot_file)=reserve(destination_dir,"storage-copy")?;drop(snapshot_file);
- let mut original=open_database(source,true)?;original.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;verify_database(&original)?;
+ let (snapshot_temp,snapshot_file)=reserve(&destination_dir,"storage-copy")?;drop(snapshot_file);
+ let mut original=open_database(&source,true)?;original.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;verify_database(&original)?;
  let version_before:i64=original.pragma_query_value(None,"data_version",|r|r.get(0)).map_err(|e|e.to_string())?;
  original.execute("VACUUM INTO ?1",params![snapshot_temp.0.to_str().ok_or("目标路径包含无效字符")?]).map_err(|e|format!("复制数据库失败：{e}"))?;
  on_snapshot()?;
@@ -56,7 +74,7 @@ fn migrate_with_hook(source:&Path,config:&Path,destination_dir:&Path,on_snapshot
  for table in ["documents","literature","settings"] {let sql=format!("SELECT count(*) FROM {table}");let a:i64=source_guard.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;let b:i64=copy.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;if a!=b{return Err("数据库副本记录数量不一致，已取消切换。".into())}}
  drop(copy);std::fs::OpenOptions::new().write(true).open(&snapshot_temp.0).and_then(|f|f.sync_all()).map_err(|e|format!("无法保存数据库副本：{e}"))?;
  move_snapshot_new(&snapshot_temp.0,&destination)?;
- if let Err(e)=replace_config(&config_temp.0,config){return Err(format!("{e}。新副本保留于 {}，原数据位置未变。",destination.display()))}
+ if let Err(e)=replace_config(&config_temp.0,&config){return Err(format!("{e}。新副本保留于 {}，原数据位置未变。",destination.display()))}
  drop(source_guard);Ok(destination)
 }
 // Deletion is permitted only for the source of the most recent successful migration.
@@ -65,20 +83,23 @@ fn hash_file(mut file:impl Read)->Result<Vec<u8>,String>{let mut digest=Sha256::
 fn has_sidecars(path:&Path)->Result<bool,String>{for suffix in ["-wal","-journal"]{let mut name=path.as_os_str().to_os_string();name.push(suffix);if PathBuf::from(name).try_exists().map_err(|e|e.to_string())?{return Ok(true)}}Ok(false)}
 fn delete_old_database(source:&Path,destination:&Path,current:&Path)->Result<(),String>{
  use windows_sys::Win32::{Foundation::GENERIC_READ,Storage::FileSystem::{DELETE,SetFileInformationByHandle,FILE_DISPOSITION_INFO,FileDispositionInfo}};
- if std::fs::canonicalize(destination).map_err(|e|e.to_string())?!=std::fs::canonicalize(current).map_err(|e|e.to_string())? || std::fs::canonicalize(source).map_err(|e|e.to_string())?==std::fs::canonicalize(current).map_err(|e|e.to_string())?{return Err("当前数据库已改变，原文件未删除".into())}
- let conn=open_database(source,true)?;conn.busy_timeout(Duration::from_secs(2)).map_err(|e|e.to_string())?;
+ let source=crate::isolation::confine_file(source,"migration original database")?;
+ let destination=crate::isolation::confine_file(destination,"migration destination database")?;
+ let current=crate::isolation::confine_file(current,"current database")?;
+ if std::fs::canonicalize(&destination).map_err(|e|e.to_string())?!=std::fs::canonicalize(&current).map_err(|e|e.to_string())? || std::fs::canonicalize(&source).map_err(|e|e.to_string())?==std::fs::canonicalize(&current).map_err(|e|e.to_string())?{return Err("当前数据库已改变，原文件未删除".into())}
+ let conn=open_database(&source,true)?;conn.busy_timeout(Duration::from_secs(2)).map_err(|e|e.to_string())?;
  conn.execute("ATTACH DATABASE ?1 AS migrated",[destination.to_str().ok_or("路径无效")?]).map_err(|e|e.to_string())?;
  conn.execute_batch("BEGIN IMMEDIATE").map_err(|e|format!("原数据库正在使用，未删除：{e}"))?;
  verify_database(&conn)?;let check:String=conn.query_row("PRAGMA migrated.quick_check",[],|r|r.get(0)).map_err(|e|e.to_string())?;if check!="ok"{return Err("新数据库完整性检查失败，原文件未删除".into())}
  let schema=|db:&str|->Result<Vec<(String,String,String)>,String>{let mut stmt=conn.prepare(&format!("SELECT type,name,coalesce(sql,'') FROM {db}.sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")).map_err(|e|e.to_string())?;let rows=stmt.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())};
  let items=schema("main")?;if items!=schema("migrated")?{return Err("原数据库与新数据库的结构不同，原文件未删除".into())}
  for (_,name,_) in items.iter().filter(|(kind,_,_)|kind=="table") {let name=name.replace('"',"\"\"");let sql=format!("SELECT EXISTS(SELECT * FROM (SELECT * FROM main.\"{name}\" EXCEPT SELECT * FROM migrated.\"{name}\")) OR EXISTS(SELECT * FROM (SELECT * FROM migrated.\"{name}\" EXCEPT SELECT * FROM main.\"{name}\"))");let differs:bool=conn.query_row(&sql,[],|r|r.get(0)).map_err(|e|e.to_string())?;if differs{return Err("原数据库或新数据库已发生变化，原文件未删除".into())}}
- if has_sidecars(source)?{return Err("原数据库存在日志文件，请关闭其他访问程序后手动检查并删除原文件".into())}
- let before=hash_file(std::fs::File::open(source).map_err(|e|e.to_string())?)?;drop(conn);
+ if has_sidecars(&source)?{return Err("原数据库存在日志文件，请关闭其他访问程序后手动检查并删除原文件".into())}
+ let before=hash_file(std::fs::File::open(&source).map_err(|e|e.to_string())?)?;drop(conn);
  // A Windows exclusive handle prevents another process opening or replacing the file
  // between the final fingerprint check and the delete disposition.
- let mut file=std::fs::OpenOptions::new().read(true).access_mode(GENERIC_READ|DELETE).share_mode(0).open(source).map_err(|e|format!("无法独占原数据库，原文件未删除：{e}"))?;
- if has_sidecars(source)? || hash_file(&mut file)?!=before{return Err("原数据库发生变化，原文件未删除".into())}
+ let mut file=std::fs::OpenOptions::new().read(true).access_mode(GENERIC_READ|DELETE).share_mode(0).open(&source).map_err(|e|format!("无法独占原数据库，原文件未删除：{e}"))?;
+ if has_sidecars(&source)? || hash_file(&mut file)?!=before{return Err("原数据库发生变化，原文件未删除".into())}
  let info=FILE_DISPOSITION_INFO{DeleteFile:true};let ok=unsafe{SetFileInformationByHandle(file.as_raw_handle() as _,FileDispositionInfo,(&info as *const FILE_DISPOSITION_INFO).cast(),std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32)};
  if ok==0{return Err(format!("无法删除原数据库：{}",std::io::Error::last_os_error()))}drop(file);Ok(())
 }
@@ -86,6 +107,9 @@ fn delete_old_database(source:&Path,destination:&Path,current:&Path)->Result<(),
 pub async fn finish_data_migration(app:tauri::AppHandle,delete_original:bool)->Result<(),String>{
  tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let pending=PENDING_DELETE.lock().map_err(|_|"迁移状态不可用")?.take();if !delete_original{return Ok(())}let (source,destination)=pending.ok_or("没有可删除的迁移原文件")?;let (app_dir,exe_dir)=app_dirs(&app)?;let (current,_)=database_location(&app_dir,&exe_dir)?;delete_old_database(&source,&destination,&current)}).await.map_err(|e|e.to_string())?
 }
+#[cfg(test)]
+pub(crate) fn migrate_for_test(source:&Path,config:&Path,destination_dir:&Path)->Result<PathBuf,String>{migrate(source,config,destination_dir)}
+#[cfg(test)]
 fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
  if !path.is_absolute() || !path.is_file(){return Err("请选择有效的数据库文件".into())}
  let mut conn=Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e|format!("无法读写所选数据库：{e}"))?;
@@ -105,23 +129,15 @@ fn connect_existing(config:&Path,path:&Path)->Result<PathBuf,String>{
  file.write_all(&content).and_then(|_|file.sync_all()).map_err(|e|format!("无法写入数据位置配置：{e}"))?;drop(file);
  replace_config(&temp.0,config)?;Ok(path.to_path_buf())
 }
-#[tauri::command]
-pub async fn connect_existing_database(app:tauri::AppHandle,path:String)->Result<String,String>{
- tauri::async_runtime::spawn_blocking(move||{let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;let (app_dir,exe_dir)=app_dirs(&app)?;let config=config_target(&app_dir,&exe_dir)?;let path=connect_existing(&config,Path::new(&path))?;if let Err(e)=record_last_location(&app_dir,&path){eprintln!("无法记录最近数据位置：{e}")}Ok(path.to_string_lossy().into_owned())}).await.map_err(|e|e.to_string())?
-}
-pub(crate) fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|e.to_string())?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?.to_path_buf();Ok((app_dir,exe_dir))}
+pub(crate) fn app_dirs(app:&tauri::AppHandle)->Result<(PathBuf,PathBuf),String>{let app_dir=crate::isolation::app_data_dir(app)?;let exe_dir=crate::isolation::exe_dir(app)?;Ok((app_dir,exe_dir))}
 
-#[tauri::command]
-pub async fn choose_database_file(app:tauri::AppHandle,english:bool)->Result<Option<String>,String>{
- let owner=app.get_webview_window("main").and_then(|window|window.hwnd().ok()).map(|h|h.0 as isize).unwrap_or(0);
- tauri::async_runtime::spawn_blocking(move||std::thread::spawn(move||choose_file(owner,english)).join().map_err(|_|"文件选择线程异常".to_string())?).await.map_err(|e|e.to_string())?
-}
 pub(crate) fn choose_file(owner:isize,english:bool)->Result<Option<String>,String>{
  use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW,CommDlgExtendedError,OPENFILENAMEW,OFN_FILEMUSTEXIST,OFN_PATHMUSTEXIST,OFN_NOCHANGEDIR};
  let mut filename=vec![0u16;32768];
  let title:Vec<u16>=if english{"Choose a Nexus database"}else{"选择 Nexus 数据库文件"}.encode_utf16().chain(std::iter::once(0)).collect();
  let filter:Vec<u16>=if english{"Nexus snapshots / SQLite\0*.nexus;*.sqlite;*.sqlite3;*.db\0All files\0*.*\0\0"}else{"Nexus 快照 / SQLite\0*.nexus;*.sqlite;*.sqlite3;*.db\0所有文件\0*.*\0\0"}.encode_utf16().collect();
- let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.hwndOwner=owner as _;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrTitle=title.as_ptr();dialog.lpstrFilter=filter.as_ptr();dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+ let initial:Vec<u16>=crate::isolation::dialog_start_dir().map(|path|path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()).unwrap_or_default();
+ let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.hwndOwner=owner as _;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrTitle=title.as_ptr();dialog.lpstrFilter=filter.as_ptr();if !initial.is_empty(){dialog.lpstrInitialDir=initial.as_ptr();}dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
  if unsafe{GetOpenFileNameW(&mut dialog)}==0 {let error=unsafe{CommDlgExtendedError()};if error==0{return Ok(None)}return Err(format!("文件选择对话框错误：{error}"))}
  let len=filename.iter().position(|&c|c==0).ok_or("文件路径过长")?;String::from_utf16(&filename[..len]).map(Some).map_err(|e|e.to_string())
 }
@@ -130,11 +146,13 @@ pub async fn choose_data_directory(app:tauri::AppHandle,english:bool)->Result<Op
  let owner=app.get_webview_window("main").and_then(|window|window.hwnd().ok()).map(|h|h.0 as isize).unwrap_or(0);
  tauri::async_runtime::spawn_blocking(move||std::thread::spawn(move||choose_folder(owner,english)).join().map_err(|_|"目录选择线程异常".to_string())?).await.map_err(|e|e.to_string())?
 }
-pub(crate) fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{
+pub(crate) fn choose_folder(owner:isize,english:bool)->Result<Option<String>,String>{ choose_folder_with_purpose(owner,english,false) }
+pub(crate) fn choose_export_folder(owner:isize,english:bool)->Result<Option<String>,String>{ choose_folder_with_purpose(owner,english,true) }
+fn choose_folder_with_purpose(owner:isize,english:bool,export:bool)->Result<Option<String>,String>{
  use windows_sys::Win32::{System::Com::{CoInitializeEx,CoTaskMemFree,CoUninitialize,COINIT_APARTMENTTHREADED},UI::Shell::{BROWSEINFOW,SHBrowseForFolderW,SHGetPathFromIDListEx,BIF_RETURNONLYFSDIRS,BIF_NEWDIALOGSTYLE,BIF_EDITBOX}};
  let status=unsafe{CoInitializeEx(std::ptr::null(),COINIT_APARTMENTTHREADED as u32)};if status<0{return Err(format!("无法初始化目录选择器：{status:#x}"))}
  struct ComGuard;impl Drop for ComGuard{fn drop(&mut self){unsafe{CoUninitialize()}}}let _guard=ComGuard;
- let title:Vec<u16>=if english{"Choose a folder for Nexus data"}else{"选择 Nexus 数据存储目录"}.encode_utf16().chain(std::iter::once(0)).collect();
+ let title:Vec<u16>=if export {if english {"Choose where to export"} else {"选择导出位置"}} else if english {"Choose a folder for Nexus data"} else {"选择 Nexus 数据存储目录"}.encode_utf16().chain(std::iter::once(0)).collect();
  let mut info=BROWSEINFOW::default();info.hwndOwner=owner as _;info.lpszTitle=title.as_ptr();info.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE|BIF_EDITBOX;
  let pidl=unsafe{SHBrowseForFolderW(&info)};if pidl.is_null(){return Ok(None)}let mut buffer=vec![0u16;32768];let ok=unsafe{SHGetPathFromIDListEx(pidl,buffer.as_mut_ptr(),buffer.len() as u32,0)};unsafe{CoTaskMemFree(pidl.cast())};if ok==0{return Err("无法读取所选目录".into())}let len=buffer.iter().position(|&c|c==0).ok_or("目录路径过长")?;String::from_utf16(&buffer[..len]).map(Some).map_err(|e|e.to_string())
 }

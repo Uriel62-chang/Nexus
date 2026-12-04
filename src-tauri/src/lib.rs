@@ -1,10 +1,13 @@
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
-use tauri::Manager;
 use std::{collections::{HashMap,HashSet,BTreeSet}, io::Write, time::Duration};
 mod storage_move;
+mod tree_export;
 mod snapshot;
 mod history;
+mod artifact_registry;
+#[cfg_attr(not(feature="test-isolation"),allow(dead_code))]
+mod isolation;
 static STORAGE_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -148,9 +151,8 @@ fn normalized_path(path:&std::path::Path)->std::path::PathBuf{
 }
 fn path_key(path:&std::path::Path)->String{normalized_path(path).to_string_lossy().to_lowercase()}
 fn protected_export_paths(app:&tauri::AppHandle)->Result<Vec<std::path::PathBuf>,String>{
-    let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;
-    let exe=std::env::current_exe().map_err(|e|format!("无法确定程序位置：{e}"))?;
-    let exe_dir=exe.parent().ok_or("无法确定程序目录")?;
+    let dir=isolation::app_data_dir(app)?;
+    let exe_dir=isolation::exe_dir(app)?;
     let (database,_)=db_path(app)?;
     let mut paths=vec![database.clone(),dir.join("nexus.sqlite3"),dir.join(".nexus-database-initialized"),dir.join(".nexus-last-location.json"),dir.join("storage-location.json"),exe_dir.join("storage-location.json")];
     for suffix in ["-wal","-journal","-shm"]{let mut database_sidecar=database.as_os_str().to_os_string();database_sidecar.push(suffix);paths.push(std::path::PathBuf::from(database_sidecar));}
@@ -166,28 +168,34 @@ fn ensure_export_target(path:&std::path::Path,expected_extension:&str,protected:
 // A configured database must already exist. Never silently create a new empty
 // workspace when a relocated drive or file is unavailable.
 fn read_database_location(config:&std::path::Path)->Result<Option<std::path::PathBuf>,String>{
- let bytes=match std::fs::read(config){Ok(bytes)=>bytes,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(format!("无法读取数据位置配置 {}：{e}",config.display()))};
+ let exists=config.try_exists().map_err(|e|format!("无法检查数据位置配置 {}：{e}",config.display()))?;
+ if !exists{return Ok(None)}
+ let bytes=isolation::read_config(config,"storage-location config")?;
  let value:Value=serde_json::from_slice(&bytes).map_err(|e|format!("数据位置配置无效：{e}"))?;
  let path=value.get("databasePath").and_then(Value::as_str).filter(|s|!s.trim().is_empty()).ok_or("数据位置配置缺少数据库路径")?;
  let path=std::path::PathBuf::from(path);
  if !path.is_absolute(){return Err("数据位置必须为绝对路径".into())}
- match std::fs::metadata(&path){Ok(info) if info.is_file()=>Ok(Some(path)),Ok(_)=>Err("配置的数据位置不是文件".into()),Err(e)=>Err(format!("无法访问配置的数据库 {}：{e}",path.display()))}
+ let path=isolation::confine_file(&path,"configured database")?;
+ match std::fs::metadata(&path){Ok(info) if info.is_file()=>{},Ok(_)=>return Err("配置的数据位置不是文件".into()),Err(e)=>return Err(format!("无法访问配置的数据库 {}：{e}",path.display()))}
+ Ok(Some(path))
 }
 fn last_location_file(dir:&std::path::Path)->std::path::PathBuf{dir.join(".nexus-last-location.json")}
 fn read_last_location(dir:&std::path::Path)->Result<Option<std::path::PathBuf>,String>{
  let file=last_location_file(dir);
- let bytes=match std::fs::read(&file){Ok(bytes)=>bytes,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(format!("无法读取最近数据位置记录 {}：{e}",file.display()))};
+ let exists=file.try_exists().map_err(|e|format!("无法检查最近数据位置记录 {}：{e}",file.display()))?;
+ if !exists{return Ok(None)}
+ let bytes=isolation::read_config(&file,"last database location")?;
  let value:Value=serde_json::from_slice(&bytes).map_err(|e|format!("最近数据位置记录无效：{e}"))?;
  let path=value.get("databasePath").and_then(Value::as_str).filter(|s|!s.trim().is_empty()).ok_or("最近数据位置记录缺少数据库路径")?;
  let path=std::path::PathBuf::from(path);
  if !path.is_absolute(){return Err("最近数据位置必须为绝对路径".into())}
- Ok(Some(path))
+ Ok(Some(isolation::confine_write_target(&path,"last database location")?))
 }
 pub(crate) fn record_last_location(dir:&std::path::Path,path:&std::path::Path)->Result<(),String>{
- std::fs::create_dir_all(dir).map_err(|e|format!("无法访问应用数据目录：{e}"))?;
- let target=last_location_file(dir);
+ let dir=isolation::ensure_dir_all(dir,"application data for last location")?;
+ let target=isolation::confine_write_target(&last_location_file(&dir),"last location record")?;
  let content=serde_json::to_vec(&json!({"databasePath":path.to_string_lossy()})).map_err(|e|e.to_string())?;
- let temp=dir.join(format!(".nexus-last-location-{}",uuid::Uuid::new_v4()));
+ let temp=isolation::confine_write_target(&dir.join(format!(".nexus-last-location-{}",uuid::Uuid::new_v4())),"last location temporary file")?;
  let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|format!("无法记录最近数据位置：{e}"))?;
  file.write_all(&content).and_then(|_|file.sync_all()).map_err(|e|format!("无法记录最近数据位置：{e}"))?;drop(file);
  if let Err(e)=storage_move::replace_config(&temp,&target){let _=std::fs::remove_file(&temp);return Err(e)}Ok(())
@@ -196,16 +204,26 @@ fn database_location(dir:&std::path::Path,exe_dir:&std::path::Path)->Result<(std
  // An explicit configuration next to the executable makes a portable install
  // independent of Windows application-data redirection.
  for config in [exe_dir.join("storage-location.json"),dir.join("storage-location.json")]{if let Some(path)=read_database_location(&config)?{let previous=read_last_location(dir).ok().flatten();if previous.as_ref().is_none_or(|item|path_key(item)!=path_key(&path)){if let Err(e)=record_last_location(dir,&path){eprintln!("无法记录最近数据位置：{e}")}}return Ok((path,true))}}
- let previous=read_last_location(dir)?;
- std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;let path=dir.join("nexus.sqlite3");let marker=dir.join(".nexus-database-initialized");
- if let Some(ref previous)=previous{if path_key(previous)!=path_key(&path){return Err(format!("数据位置配置已丢失。上次使用的数据库位于 {}。为避免创建新的空工作区，应用已停止启动；请恢复 storage-location.json，或在设置中使用“连接已有数据库”重新连接。",previous.display()))}}
+ let dir=isolation::ensure_dir_all(dir,"application data directory")?;
+ let previous=read_last_location(&dir)?;
+ let path=isolation::confine_write_target(&dir.join("nexus.sqlite3"),"default database")?;
+ let marker=isolation::confine_write_target(&dir.join(".nexus-database-initialized"),"database initialized marker")?;
+ if let Some(ref previous)=previous{if path_key(previous)!=path_key(&path){return Err(format!("数据位置配置已丢失。上次使用的数据库位于 {}。为避免创建新的空工作区，应用已停止启动；请恢复 storage-location.json，或从快照恢复。",previous.display()))}}
  if path.try_exists().map_err(|e|e.to_string())? {if !marker.try_exists().map_err(|e|e.to_string())?{let file=std::fs::OpenOptions::new().write(true).create_new(true).open(&marker).map_err(|e|format!("无法保存数据库存在标记：{e}"))?;file.sync_all().map_err(|e|e.to_string())?}}else if marker.try_exists().map_err(|e|e.to_string())?{return Err("默认数据库文件不存在，已停止初始化，请检查数据位置或从备份恢复".into())}
- if previous.is_none(){if let Err(e)=record_last_location(dir,&path){eprintln!("无法记录最近数据位置：{e}")}}Ok((path,false))
+ if previous.is_none(){if let Err(e)=record_last_location(&dir,&path){eprintln!("无法记录最近数据位置：{e}")}}Ok((path,false))
 }
 fn open_database(path:&std::path::Path,configured:bool)->Result<Connection,String>{
- if configured {Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)} else {Connection::open(path)}.map_err(|e|format!("无法打开数据库 {}：{e}",path.display()))
+ let (path,guard)=isolation::guard_database(path,!configured,"database open")?;
+ let connection=if configured {Connection::open_with_flags(&path,OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)} else {Connection::open(&path)}.map_err(|e|format!("无法打开数据库 {}：{e}",path.display()))?;
+ drop(guard);
+ Ok(connection)
 }
-fn db_path(app:&tauri::AppHandle)->Result<(std::path::PathBuf,bool),String>{let dir=app.path().app_data_dir().map_err(|e|e.to_string())?;let exe=std::env::current_exe().map_err(|e|format!("无法确定程序位置：{e}"))?;let exe_dir=exe.parent().ok_or("无法确定程序目录")?;database_location(&dir,exe_dir)}
+fn db_path(app:&tauri::AppHandle)->Result<(std::path::PathBuf,bool),String>{
+    let (dir,exe_dir)=storage_move::app_dirs(app)?;
+    let (path,configured)=database_location(&dir,&exe_dir)?;
+    if configured {isolation::confine_file(&path,"configured database")?;}
+    Ok((path,configured))
+}
 fn validate_initialization_state(conn:&Connection,docs:&[Value],literature:&[Value])->Result<(),String>{
  let initialized:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;let literature_initialized:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='literature_initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;let settings_count:i64=conn.query_row("SELECT COUNT(*) FROM settings WHERE key NOT IN ('data.relationRepairVersion','workspace.generation','data.repairReport')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !initialized&&(!docs.is_empty()||!literature.is_empty()||settings_count>0)||!literature_initialized&&!literature.is_empty(){return Err("工作区初始化状态不完整，现有数据已保留".into())}Ok(())
 }
@@ -219,11 +237,12 @@ fn initialize_database(conn:&mut Connection)->Result<(),String>{
 }
 #[tauri::command]
 fn repository(app:tauri::AppHandle,operation:String,payload:Value)->Result<Value,String>{
+    if matches!(operation.as_str(),"replace_documents"|"initialize_existing"){return Err("此操作已移除，请使用数据库快照恢复".into())}
     let _guard=STORAGE_LOCK.lock().map_err(|_|"数据库操作锁不可用")?;
     let (path,configured)=db_path(&app)?;if operation=="location" {return Ok(json!(path.to_string_lossy()))}
     let mut conn=open_database(&path,configured)?;
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
-    conn.execute_batch("PRAGMA foreign_keys=ON;").map_err(|e|e.to_string())?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;").map_err(|e|e.to_string())?;
     if operation=="initialize_existing"{let version:u32=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(|e|e.to_string())?;if version>4{return Err("不支持的数据库版本".into())}return execute(&mut conn,&operation,&payload)}
     initialize_database(&mut conn)?;
     execute(&mut conn,&operation,&payload)
@@ -235,20 +254,20 @@ fn execute(conn:&mut Connection,operation:&str,payload:&Value)->Result<Value,Str
       "get"=>json!(read_doc(&tx,str_field(&payload,"id")?)?),
       "workspace_generation"=>json!(workspace_generation(&tx)?),
       "get_setting"=>{let v:Option<String>=tx.query_row("SELECT value FROM settings WHERE key=?1",[str_field(&payload,"key")?],|r|r.get(0)).optional().map_err(|e|e.to_string())?;json!(v)},
-      "set_setting"=>{tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![str_field(&payload,"key")?,str_field(&payload,"value")?]).map_err(|e|e.to_string())?;Value::Null},
-      "delete_setting"=>{tx.execute("DELETE FROM settings WHERE key=?1",[str_field(&payload,"key")?]).map_err(|e|e.to_string())?;Value::Null},
+      "set_setting"=>{payload.get("generation").and_then(Value::as_u64).ok_or("缺少工作区版本")?;check_generation(&tx,payload)?;tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![str_field(&payload,"key")?,str_field(&payload,"value")?]).map_err(|e|e.to_string())?;Value::Null},
+      "delete_setting"=>{payload.get("generation").and_then(Value::as_u64).ok_or("缺少工作区版本")?;check_generation(&tx,payload)?;tx.execute("DELETE FROM settings WHERE key=?1",[str_field(&payload,"key")?]).map_err(|e|e.to_string())?;Value::Null},
       "init"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists {if !all_docs(&tx)?.is_empty()||!all_literature(&tx)?.is_empty()||tx.query_row("SELECT COUNT(*) FROM settings WHERE key NOT IN ('data.relationRepairVersion','workspace.generation','data.repairReport')",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?>0{return Err("工作区初始化状态不完整，现有数据已保留".into())}for d in payload["documents"].as_array().ok_or("缺少示例文档")? {write_doc(&tx,d,true)?} tx.execute("INSERT INTO settings VALUES('initialized','1')",[]).map_err(|e|e.to_string())?;}ensure_relation_repair_marker(&tx)?;ensure_workspace_generation(&tx)?;Value::Null},
       "init_literature"=>{let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='literature_initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if !exists{if !all_literature(&tx)?.is_empty(){return Err("工作区初始化状态不完整，现有数据已保留".into())}let items=payload["items"].as_array().ok_or("无效文献")?;validate_literature(items,&all_docs(&tx)?)?;for item in items{write_literature(&tx,item)?}tx.execute("INSERT INTO settings VALUES('literature_initialized','1')",[]).map_err(|e|e.to_string())?;}Value::Null},
       "initialize_existing"=>{let initialized:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key='initialized')",[],|r|r.get(0)).map_err(|e|e.to_string())?;if initialized{return Ok(Value::Null)}let mut docs=all_docs(&tx)?;let literature=all_literature(&tx)?;if docs.is_empty()&&literature.is_empty(){return Err("当前工作区为空，没有可初始化的现有数据".into())}let repairs=repair_document_relations(&mut docs);if !repairs.is_empty(){for doc in &docs{write_doc(&tx,doc,false)?}write_repair_report(&tx,&repairs)?;}validate_documents(&docs)?;validate_literature(&literature,&docs)?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}ensure_relation_repair_marker(&tx)?;ensure_workspace_generation(&tx)?;let version:u32=tx.pragma_query_value(None,"user_version",|r|r.get(0)).map_err(|e|e.to_string())?;if version<4{history::create_schema_checked(&tx)?;tx.pragma_update(None,"user_version",4).map_err(|e|e.to_string())?}else{history::verify_schema(&tx)?}Value::Null},
       "history_list"=>{check_generation(&tx,payload)?;json!(history::list(&tx,str_field(payload,"documentId")?)?)},
       "history_preview"=>{check_generation(&tx,payload)?;json!(history::preview(&tx,str_field(payload,"documentId")?,str_field(payload,"id")?)?)},
       "history_record"=>{check_generation(&tx,payload)?;json!(history::record(&tx,str_field(payload,"documentId")?,str_field(payload,"reason")?,history::Policy::default())?)},
-      "history_restore"=>{check_generation(&tx,payload)?;let id=str_field(payload,"documentId")?;let version=str_field(payload,"id")?;let revision=payload["revision"].as_u64().ok_or("无效版本")?;let title=str_field(payload,"title")?;tx.execute_batch("SAVEPOINT history_before_restore").map_err(|e|e.to_string())?;let warning=match history::record(&tx,id,"before_restore",history::Policy::default()){Ok(_)=>{tx.execute_batch("RELEASE history_before_restore").map_err(|e|e.to_string())?;None},Err(e)=>{tx.execute_batch("ROLLBACK TO history_before_restore; RELEASE history_before_restore").map_err(|e|e.to_string())?;Some(e)}};let doc=history::restore_in(&tx,id,version,revision,title)?;json!({"document":doc,"historyWarning":warning})},
+      "history_restore"=>{check_generation(&tx,payload)?;let id=str_field(payload,"documentId")?;let version=str_field(payload,"id")?;let revision=payload["revision"].as_u64().ok_or("无效版本")?;let title=str_field(payload,"title")?;tx.execute_batch("SAVEPOINT history_before_restore").map_err(|e|e.to_string())?;let warning=match history::record_with_protected(&tx,id,"before_restore",history::Policy::default(),Some(version)){Ok(_)=>{tx.execute_batch("RELEASE history_before_restore").map_err(|e|e.to_string())?;None},Err(e)=>{tx.execute_batch("ROLLBACK TO history_before_restore; RELEASE history_before_restore").map_err(|e|e.to_string())?;Some(e)}};let doc=history::restore_in(&tx,id,version,revision,title)?;json!({"document":doc,"historyWarning":warning})},
       "list_literature"=>json!(all_literature(&tx)?),
       "upsert_literature"=>{check_generation(&tx,payload)?;let item=&payload["item"];validate_literature(std::slice::from_ref(item),&all_docs(&tx)?)?;write_literature(&tx,item)?;Value::Null},
       "delete_literature"=>{check_generation(&tx,payload)?;tx.execute("DELETE FROM literature WHERE id=?1",[str_field(&payload,"id")?]).map_err(|e|e.to_string())?;Value::Null},
       "export_data"=>json!({"documents":all_docs(&tx)?,"literature":all_literature(&tx)?}),
-      "replace_documents"=>{check_generation(&tx,payload)?;let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM document_versions",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{let mut copy=d.clone();copy["links"]=json!(references(&copy["body"]));write_doc(&tx,&copy,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key IN ('current','recent','backup.lastCompletedAt','backup.reminderSince','data.repairReport')",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}let next_generation=workspace_generation(&tx)?.saturating_add(1);tx.execute("INSERT INTO settings(key,value) VALUES('workspace.generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[next_generation.to_string()]).map_err(|e|e.to_string())?;ensure_relation_repair_marker(&tx)?;json!(next_generation)},
+      "replace_documents"=>{check_generation(&tx,payload)?;let docs=payload["documents"].as_array().ok_or("无效文档")?;let items=payload["literature"].as_array().ok_or("无效文献")?;validate_documents(docs)?;validate_literature(items,docs)?;tx.execute("DELETE FROM document_versions",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM documents",[]).map_err(|e|e.to_string())?;tx.execute("DELETE FROM literature",[]).map_err(|e|e.to_string())?;for d in docs{let mut copy=d.clone();copy["links"]=json!(references(&copy["body"]));write_doc(&tx,&copy,true)?}for item in items{write_literature(&tx,item)?}tx.execute("DELETE FROM settings WHERE key IN ('current','recent','backup.lastCompletedAt','backup.reminderSince','data.repairReport','history.errors')",[]).map_err(|e|e.to_string())?;for key in ["initialized","literature_initialized"]{tx.execute("INSERT INTO settings(key,value) VALUES(?1,'1') ON CONFLICT(key) DO UPDATE SET value='1'",[key]).map_err(|e|e.to_string())?;}let next_generation=workspace_generation(&tx)?.saturating_add(1);tx.execute("INSERT INTO settings(key,value) VALUES('workspace.generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[next_generation.to_string()]).map_err(|e|e.to_string())?;ensure_relation_repair_marker(&tx)?;json!(next_generation)},
       "add"=>{check_generation(&tx,payload)?;let mut doc=payload["doc"].clone();if let Some(parent)=doc["parentId"].as_str(){if read_doc(&tx,parent)?.is_none_or(|d|!d["deletedAt"].is_null()){return Err("父文档不存在或已删除".into())}}validate_blocks(&doc["body"],0)?;validate_custom_nodes(&doc["body"])?;let links=references(&doc["body"]);for target in &links{if read_doc(&tx,target)?.is_none_or(|d|is_folder(&d)){return Err("引用目标不存在".into())}}doc["links"]=json!(links);doc["order"]=json!(chrono::Utc::now().timestamp_millis()*1000+(uuid::Uuid::new_v4().as_u128()%1000) as i64);write_doc(&tx,&doc,true)?;Value::Null},
       "add_recovery"=>{check_generation(&tx,payload)?;let mut doc=payload["doc"].clone();if let Some(parent)=doc["parentId"].as_str(){if read_doc(&tx,parent)?.is_none_or(|d|!d["deletedAt"].is_null()){return Err("父文档不存在或已删除".into())}}let valid_ids:HashSet<String>=all_docs_meta(&tx)?.into_iter().filter(|d|!is_folder(d)).filter_map(|d|d.get("id").and_then(Value::as_str).map(str::to_owned)).collect();sanitize_missing_references(&mut doc["body"],&valid_ids);doc["links"]=json!(references(&doc["body"]));validate_blocks(&doc["body"],0)?;validate_custom_nodes(&doc["body"])?;doc["order"]=json!(chrono::Utc::now().timestamp_millis()*1000+(uuid::Uuid::new_v4().as_u128()%1000) as i64);write_doc(&tx,&doc,true)?;Value::Null},
       "update"=>{check_generation(&tx,payload)?;let id=str_field(&payload,"id")?;let mut d=read_doc(&tx,id)?.ok_or("文档不存在")?;if let Some(expected)=payload.get("expectedTitle").and_then(Value::as_str){if d["title"].as_str()!=Some(expected){return Err("标题版本冲突，请另存为副本".into())}}let changes=payload["changes"].as_object().ok_or("无效变更")?;if changes.contains_key("kind"){return Err("不支持变更节点类型".into())}for key in ["title","favorite","updatedAt"] {if let Some(v)=changes.get(key){d[key]=v.clone()}}write_doc(&tx,&d,false)?;Value::Null},
@@ -270,10 +289,48 @@ fn acquire_instance(name:&str)->Result<Option<InstanceGuard>,String>{
  let handle=unsafe{CreateMutexW(std::ptr::null(),0,name.as_ptr())};if handle.is_null(){return Err(std::io::Error::last_os_error().to_string())}
  if unsafe{GetLastError()}==ERROR_ALREADY_EXISTS{unsafe{CloseHandle(handle)};return Ok(None)}Ok(Some(InstanceGuard(handle)))
 }
+fn show_message(title:&str,message:&str){
+    let title:Vec<u16>=title.encode_utf16().chain(std::iter::once(0)).collect();
+    let message:Vec<u16>=message.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe{windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(std::ptr::null_mut(),message.as_ptr(),title.as_ptr(),0)};
+}
+#[cfg(feature="test-isolation")]
+fn setup_isolated_window<R:tauri::Runtime>(app:&mut tauri::App<R>)->Result<(),Box<dyn std::error::Error>>{
+    let config=app.config().app.windows.iter().find(|window|window.label=="main").cloned().ok_or_else(||std::io::Error::new(std::io::ErrorKind::Other,"测试配置缺少 main 窗口"))?;
+    let data_directory=isolation::webview_data_dir().map_err(|error|std::io::Error::new(std::io::ErrorKind::Other,error))?;
+    tauri::WebviewWindowBuilder::from_config(app.handle(),&config)?.data_directory(data_directory).build()?;
+    Ok(())
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
- let _instance=match acquire_instance("Local\\Nexus.App.Workspace.v1"){Ok(Some(g))=>g,Ok(None)=>{let title:Vec<u16>="Nexus".encode_utf16().chain(std::iter::once(0)).collect();let msg:Vec<u16>="Nexus 已经在运行。".encode_utf16().chain(std::iter::once(0)).collect();unsafe{windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0)};return},Err(e)=>{eprintln!("无法创建单实例锁：{e}");return}};
- tauri::Builder::default().invoke_handler(tauri::generate_handler![repository,save_export,snapshot::inspect_snapshot,snapshot::choose_snapshot_file,snapshot::restore_snapshot,snapshot::save_snapshot,snapshot::save_raw_database,storage_move::choose_data_directory,storage_move::choose_database_file,storage_move::move_data_directory,storage_move::finish_data_migration,storage_move::connect_existing_database]).run(tauri::generate_context!()).expect("error running Nexus");
+ let context=tauri::generate_context!();
+ #[cfg(feature="test-isolation")]
+ {
+  // The isolated test build never falls back to production data. It also
+  // refuses a production identifier or auto-created window before Tauri opens
+  // any WebView data directory.
+  if let Err(error)=isolation::initialize(context.config()){eprintln!("Nexus 隔离测试启动失败：{error}");show_message("Nexus 隔离测试启动失败",&error);return}
+ }
+ #[cfg(not(feature="test-isolation"))]
+ {
+  // Debug builds currently share the release data locations. Do not allow a
+  // developer build to open a real workspace. Localized desktop tests must use
+  // the separate `test-isolation` build and an explicit NEXUS_TEST_ROOT.
+  if cfg!(debug_assertions){eprintln!("Nexus debug startup disabled: use the isolated test build with NEXUS_TEST_ROOT");return}
+ }
+ let _instance=match acquire_instance(&isolation::instance_mutex_name()){Ok(Some(g))=>g,Ok(None)=>{show_message("Nexus","Nexus 已经在运行。");return},Err(e)=>{eprintln!("无法创建单实例锁：{e}");return}};
+ #[allow(unused_mut)]
+ let mut builder=tauri::Builder::default();
+ #[cfg(feature="test-isolation")]
+ {
+  builder=builder.setup(|app|setup_isolated_window(app));
+  builder=builder.invoke_handler(tauri::generate_handler![repository,save_export,tree_export::export_tree,snapshot::inspect_snapshot,snapshot::choose_snapshot_file,snapshot::restore_snapshot,snapshot::inspect_previous_database,snapshot::restore_previous_database,snapshot::save_snapshot,snapshot::save_snapshot_without_history,snapshot::save_raw_database,snapshot::list_restore_artifacts,storage_move::choose_data_directory,storage_move::move_data_directory,storage_move::finish_data_migration,isolation::isolation_status]);
+ }
+ #[cfg(not(feature="test-isolation"))]
+ {
+  builder=builder.invoke_handler(tauri::generate_handler![repository,save_export,tree_export::export_tree,snapshot::inspect_snapshot,snapshot::choose_snapshot_file,snapshot::restore_snapshot,snapshot::inspect_previous_database,snapshot::restore_previous_database,snapshot::save_snapshot,snapshot::save_snapshot_without_history,snapshot::save_raw_database,snapshot::list_restore_artifacts,storage_move::choose_data_directory,storage_move::move_data_directory,storage_move::finish_data_migration]);
+ }
+ builder.run(context).expect("error running Nexus");
 }
 
 #[tauri::command]
@@ -287,12 +344,14 @@ fn save_export(app:tauri::AppHandle,name:String,content:String)->Result<bool,Str
     for (i,c) in clean.encode_utf16().take(32767).enumerate(){filename[i]=c;}
     let default_extension:Vec<u16>=expected_extension.encode_utf16().chain(std::iter::once(0)).collect();
     let filter:Vec<u16>=format!("{0} 文件\0*.{0}\0所有文件\0*.*\0\0",expected_extension.to_ascii_uppercase()).encode_utf16().collect();
-    let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrDefExt=default_extension.as_ptr();dialog.lpstrFilter=filter.as_ptr();dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    let initial:Vec<u16>=isolation::dialog_start_dir().map(|path|{use std::os::windows::ffi::OsStrExt;path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()}).unwrap_or_default();
+    let mut dialog=OPENFILENAMEW::default();dialog.lStructSize=std::mem::size_of::<OPENFILENAMEW>() as u32;dialog.lpstrFile=filename.as_mut_ptr();dialog.nMaxFile=filename.len() as u32;dialog.lpstrDefExt=default_extension.as_ptr();dialog.lpstrFilter=filter.as_ptr();if !initial.is_empty(){dialog.lpstrInitialDir=initial.as_ptr();}dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     let selected=unsafe{GetSaveFileNameW(&mut dialog)};
     if selected==0 {let error=unsafe{CommDlgExtendedError()};if error==0{return Ok(false)}return Err(format!("保存对话框错误: {error}"))}
     let len=filename.iter().position(|&c|c==0).unwrap_or(filename.len());let path=String::from_utf16(&filename[..len]).map_err(|e|e.to_string())?;
-    ensure_export_target(std::path::Path::new(&path),&expected_extension,&protected)?;
-    storage_move::atomic_export(std::path::Path::new(&path),&content)?;Ok(true)
+    let path=isolation::confine_write_target(std::path::Path::new(&path),"export target")?;
+    ensure_export_target(&path,&expected_extension,&protected)?;
+    storage_move::atomic_export(&path,&content)?;Ok(true)
 }
 
 #[cfg(test)]
@@ -392,6 +451,10 @@ mod tests {
   assert!(execute(&mut c,"save",&json!({"id":id,"revision":1,"body":[],"text":"stale","generation":1})).is_err());
   assert!(execute(&mut c,"move",&json!({"id":id,"parentId":null,"generation":1})).is_err());
   assert!(execute(&mut c,"trash",&json!({"id":id,"generation":1})).is_err());
+  assert!(execute(&mut c,"set_setting",&json!({"key":"theme","value":"dark","generation":1})).is_err());
+  assert!(execute(&mut c,"set_setting",&json!({"key":"theme","value":"dark"})).is_err());
+  assert!(execute(&mut c,"set_setting",&json!({"key":"theme","value":"dark","generation":2})).is_ok());
+  assert!(execute(&mut c,"delete_setting",&json!({"key":"theme","generation":1})).is_err());
   let stale_doc=read_doc(&c,&id).unwrap().unwrap();assert!(execute(&mut c,"replace_documents",&json!({"documents":[stale_doc],"literature":[],"generation":1})).is_err());
   assert!(execute(&mut c,"save",&json!({"id":id,"revision":1,"body":[],"text":"fresh","generation":2})).is_ok());
  }
@@ -421,5 +484,14 @@ mod tests {
  #[test] fn single_instance_lock_excludes_a_second_writer(){let name=format!("Local\\Nexus.Test.{}",uuid::Uuid::new_v4());let guard=acquire_instance(&name).unwrap().unwrap();assert!(acquire_instance(&name).unwrap().is_none());drop(guard);assert!(acquire_instance(&name).unwrap().is_some());}
  #[test] fn version_four_requires_history_schema_and_rejects_future_versions(){let mut c=db();c.execute_batch("DROP TABLE document_versions").unwrap();c.pragma_update(None,"user_version",4).unwrap();assert!(initialize_database(&mut c).is_err());let mut c=db();c.pragma_update(None,"user_version",5).unwrap();assert!(initialize_database(&mut c).is_err());}
  #[test] fn history_commands_roundtrip_and_detect_conflicts(){let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();execute(&mut c,"save",&json!({"id":id,"revision":0,"body":[{"type":"paragraph","content":"第一版"}],"text":"第一版"})).unwrap();assert_eq!(execute(&mut c,"history_record",&json!({"documentId":id,"reason":"manual","generation":1})).unwrap(),json!(true));let versions=execute(&mut c,"history_list",&json!({"documentId":id,"generation":1})).unwrap();assert_eq!(versions.as_array().unwrap().len(),1);let version=versions[0]["id"].as_str().unwrap().to_string();let preview=execute(&mut c,"history_preview",&json!({"documentId":id,"id":version,"generation":1})).unwrap();assert_eq!(preview["text"],"第一版");execute(&mut c,"save",&json!({"id":id,"revision":1,"body":[{"type":"paragraph","content":"第二版"}],"text":"第二版","generation":1})).unwrap();let restored=execute(&mut c,"history_restore",&json!({"documentId":id,"id":version,"revision":2,"title":"A","generation":1})).unwrap();assert_eq!(restored["document"]["text"],"第一版");assert!(restored["historyWarning"].is_null());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["revision"],3);let list=execute(&mut c,"history_list",&json!({"documentId":id,"generation":1})).unwrap();assert_eq!(list.as_array().unwrap().len(),2);assert!(execute(&mut c,"history_restore",&json!({"documentId":id,"id":version,"revision":2,"title":"A","generation":1})).is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"第一版");}
+ #[test] fn restore_keeps_selected_version_during_pre_restore_retention(){
+  let mut c=db();let id=uuid::Uuid::new_v4().to_string();execute(&mut c,"add",&json!({"doc":doc(&id,None)})).unwrap();
+  execute(&mut c,"history_record",&json!({"documentId":id,"reason":"manual","generation":1})).unwrap();
+  let version=execute(&mut c,"history_list",&json!({"documentId":id,"generation":1})).unwrap()[0]["id"].as_str().unwrap().to_owned();
+  c.execute("UPDATE document_versions SET createdAt='2020-01-01T00:00:00.000Z' WHERE id=?1",[&version]).unwrap();
+  execute(&mut c,"update",&json!({"id":id,"changes":{"title":"changed"},"generation":1})).unwrap();
+  let restored=execute(&mut c,"history_restore",&json!({"documentId":id,"id":version,"revision":0,"title":"changed","generation":1})).unwrap();
+  assert_eq!(restored["document"]["title"],"A");assert!(history::preview(&c,&id,&version).unwrap().is_some());
+ }
 
 }

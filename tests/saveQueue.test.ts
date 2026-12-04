@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeDoc } from '../src/data/db'
+import { makeDoc } from '../src/data/documentModel'
 import { SaveQueue } from '../src/data/saveQueue'
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
 describe('save queue',()=>{

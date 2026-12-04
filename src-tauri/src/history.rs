@@ -39,21 +39,23 @@ pub(crate) fn validate_contents(conn:&Connection)->Result<u64,String>{
 
 fn reason_ok(reason:&str)->bool{["manual","auto","switch","close","before_restore","restore"].contains(&reason)}
 fn content_hash(title:&str,body:&Value,text:&str)->Result<String,String>{let bytes=serde_json::to_vec(&json!({"title":title,"body":body,"text":text})).map_err(|e|e.to_string())?;Ok(format!("{:x}",Sha256::digest(bytes)))}
-fn trim(conn:&Connection,document_id:&str,inserted:&str,policy:Policy)->Result<(),String>{
+fn trim(conn:&Connection,document_id:&str,inserted:&str,protected:Option<&str>,policy:Policy)->Result<(),String>{
+ let protected=protected.unwrap_or("");
  let cutoff=(chrono::Utc::now()-chrono::Duration::days(policy.max_age_days)).to_rfc3339_opts(chrono::SecondsFormat::Millis,true);
- conn.execute("DELETE FROM document_versions WHERE createdAt<?1",[cutoff]).map_err(|e|e.to_string())?;
- loop{let count:i64=conn.query_row("SELECT COUNT(*) FROM document_versions WHERE documentId=?1",[document_id],|r|r.get(0)).map_err(|e|e.to_string())?;if count<=policy.per_document as i64{break}let victim:Option<String>=conn.query_row("SELECT id FROM document_versions WHERE documentId=?1 ORDER BY createdAt ASC,rowid ASC LIMIT 1",[document_id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;let Some(id)=victim else{return Err("历史版本已达数量上限".into())};if id==inserted{return Err("历史版本数量已达上限，当前版本未记录".into())}conn.execute("DELETE FROM document_versions WHERE id=?1",[id]).map_err(|e|e.to_string())?;}
- loop{let total:i64=conn.query_row("SELECT COALESCE(SUM(sizeBytes),0) FROM document_versions",[],|r|r.get(0)).map_err(|e|e.to_string())?;if total<=policy.total_bytes as i64{break}let victim:Option<String>=conn.query_row("SELECT id FROM document_versions ORDER BY createdAt ASC,rowid ASC LIMIT 1",[],|r|r.get(0)).optional().map_err(|e|e.to_string())?;let Some(id)=victim else{return Err("历史版本已达容量上限".into())};if id==inserted{return Err("历史版本容量已达上限，当前版本未记录".into())}conn.execute("DELETE FROM document_versions WHERE id=?1",[id]).map_err(|e|e.to_string())?;}
+ conn.execute("DELETE FROM document_versions WHERE createdAt<?1 AND id<>?2",params![cutoff,protected]).map_err(|e|e.to_string())?;
+ loop{let count:i64=conn.query_row("SELECT COUNT(*) FROM document_versions WHERE documentId=?1",[document_id],|r|r.get(0)).map_err(|e|e.to_string())?;if count<=policy.per_document as i64{break}let victim:Option<String>=conn.query_row("SELECT id FROM document_versions WHERE documentId=?1 AND id<>?2 ORDER BY createdAt ASC,rowid ASC LIMIT 1",params![document_id,protected],|r|r.get(0)).optional().map_err(|e|e.to_string())?;let Some(id)=victim else{return Err("历史版本已达数量上限".into())};if id==inserted{return Err("历史版本数量已达上限，当前版本未记录".into())}conn.execute("DELETE FROM document_versions WHERE id=?1",[id]).map_err(|e|e.to_string())?;}
+ loop{let total:i64=conn.query_row("SELECT COALESCE(SUM(sizeBytes),0) FROM document_versions",[],|r|r.get(0)).map_err(|e|e.to_string())?;if total<=policy.total_bytes as i64{break}let victim:Option<String>=conn.query_row("SELECT id FROM document_versions WHERE id<>?1 ORDER BY createdAt ASC,rowid ASC LIMIT 1",[protected],|r|r.get(0)).optional().map_err(|e|e.to_string())?;let Some(id)=victim else{return Err("历史版本已达容量上限".into())};if id==inserted{return Err("历史版本容量已达上限，当前版本未记录".into())}conn.execute("DELETE FROM document_versions WHERE id=?1",[id]).map_err(|e|e.to_string())?;}
  Ok(())
 }
-pub(crate) fn record(conn:&Transaction<'_>,document_id:&str,reason:&str,policy:Policy)->Result<bool,String>{
+pub(crate) fn record(conn:&Transaction<'_>,document_id:&str,reason:&str,policy:Policy)->Result<bool,String>{record_with_protected(conn,document_id,reason,policy,None)}
+pub(crate) fn record_with_protected(conn:&Transaction<'_>,document_id:&str,reason:&str,policy:Policy,protected:Option<&str>)->Result<bool,String>{
  if !reason_ok(reason){return Err("历史版本原因无效".into())}let doc=read_doc(conn,document_id)?.ok_or("文档不存在")?;if is_folder(&doc)||!doc["deletedAt"].is_null(){return Err("只能为活跃文档保存版本".into())}
  let title=str_field(&doc,"title")?;let body=&doc["body"];validate_blocks(body,0)?;validate_custom_nodes(body)?;let text=str_field(&doc,"text")?;let digest=content_hash(title,body,text)?;
  let last:Option<String>=conn.query_row("SELECT contentHash FROM document_versions WHERE documentId=?1 ORDER BY createdAt DESC,rowid DESC LIMIT 1",[document_id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
  if last.as_deref()==Some(digest.as_str()){return Ok(false)}
  if reason=="auto"{let cutoff=(chrono::Utc::now()-chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis,true);let recent:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM document_versions WHERE documentId=?1 AND reason='auto' AND createdAt>?2)",params![document_id,cutoff],|r|r.get(0)).map_err(|e|e.to_string())?;if recent{return Ok(false)}}
  let encoded=serde_json::to_string(body).map_err(|e|e.to_string())?;let size=title.len().checked_add(encoded.len()).and_then(|n|n.checked_add(text.len())).ok_or("历史版本过大")?;
- let id=uuid::Uuid::new_v4().to_string();let revision=i64::try_from(doc["revision"].as_u64().ok_or("文档版本无效")?).map_err(|_|"文档版本溢出")?;conn.execute("INSERT INTO document_versions(id,documentId,revision,title,body,text,createdAt,reason,contentHash,sizeBytes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![id,document_id,revision,title,encoded,text,timestamp(),reason,digest,size as i64]).map_err(|e|e.to_string())?;trim(conn,document_id,&id,policy)?;Ok(true)
+ let id=uuid::Uuid::new_v4().to_string();let revision=i64::try_from(doc["revision"].as_u64().ok_or("文档版本无效")?).map_err(|_|"文档版本溢出")?;conn.execute("INSERT INTO document_versions(id,documentId,revision,title,body,text,createdAt,reason,contentHash,sizeBytes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![id,document_id,revision,title,encoded,text,timestamp(),reason,digest,size as i64]).map_err(|e|e.to_string())?;trim(conn,document_id,&id,protected,policy)?;Ok(true)
 }
 pub(crate) fn list(conn:&Connection,document_id:&str)->Result<Vec<Value>,String>{let mut stmt=conn.prepare("SELECT id,documentId,revision,title,createdAt,reason,sizeBytes FROM document_versions WHERE documentId=?1 ORDER BY createdAt DESC,rowid DESC").map_err(|e|e.to_string())?;let rows=stmt.query_map([document_id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"documentId":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,"title":r.get::<_,String>(3)?,"createdAt":r.get::<_,String>(4)?,"reason":r.get::<_,String>(5)?,"sizeBytes":r.get::<_,i64>(6)?}))).map_err(|e|e.to_string())?;rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())}
 pub(crate) fn preview(conn:&Connection,document_id:&str,id:&str)->Result<Option<Value>,String>{let row:Option<(String,String,String,String)>=conn.query_row("SELECT title,body,text,contentHash FROM document_versions WHERE id=?1 AND documentId=?2",params![id,document_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|e|e.to_string())?;row.map(|(title,body,text,hash)|{let body:Value=serde_json::from_str(&body).map_err(|e|e.to_string())?;validate_blocks(&body,0)?;validate_custom_nodes(&body)?;if content_hash(&title,&body,&text)?!=hash{return Err("历史版本校验失败".into())}Ok(json!({"title":title,"body":body,"text":text}))}).transpose()}
@@ -77,5 +79,20 @@ mod tests{
  #[test] fn corrupted_history_is_never_restored(){let (mut c,doc)=fixture();let id=doc["id"].as_str().unwrap().to_string();{let tx=c.transaction().unwrap();record(&tx,&id,"manual",Policy::default()).unwrap();tx.commit().unwrap()}let version=list(&c,&id).unwrap()[0]["id"].as_str().unwrap().to_string();c.execute("UPDATE document_versions SET text='corrupt' WHERE id=?1",[&version]).unwrap();assert!(restore(&mut c,&id,&version,1,"标题").is_err());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"旧正文");}
  #[test] fn capacity_failure_can_be_rolled_back(){let (mut c,doc)=fixture();let id=doc["id"].as_str().unwrap().to_string();let tx=c.transaction().unwrap();assert!(record(&tx,&id,"manual",Policy{per_document:1,max_age_days:90,total_bytes:1}).is_err());tx.rollback().unwrap();assert!(list(&c,&id).unwrap().is_empty());assert_eq!(read_doc(&c,&id).unwrap().unwrap()["text"],"旧正文");}
  #[test] fn retention_removes_oldest_versions_even_if_manual(){let (mut c,mut doc)=fixture();let id=doc["id"].as_str().unwrap().to_string();let policy=Policy{per_document:2,max_age_days:90000,total_bytes:100000};{let tx=c.transaction().unwrap();record(&tx,&id,"manual",policy).unwrap();tx.commit().unwrap()}for n in 1..4{doc["title"]=json!(format!("T{n}"));write_doc(&c,&doc,false).unwrap();let tx=c.transaction().unwrap();record(&tx,&id,"switch",policy).unwrap();tx.commit().unwrap()}let versions=list(&c,&id).unwrap();assert_eq!(versions.len(),2);assert!(versions.iter().any(|v|v["title"]=="T2"));assert!(versions.iter().any(|v|v["title"]=="T3"));}
+ #[test] fn retention_preserves_selected_version_at_count_and_size_limits(){
+  for limit_size in [false,true]{
+   let (mut c,mut doc)=fixture();let id=doc["id"].as_str().unwrap().to_owned();
+   {let tx=c.transaction().unwrap();record(&tx,&id,"manual",Policy::default()).unwrap();tx.commit().unwrap();}
+   let target=list(&c,&id).unwrap()[0]["id"].as_str().unwrap().to_owned();
+   doc["title"]=json!("标题二");write_doc(&c,&doc,false).unwrap();
+   {let tx=c.transaction().unwrap();record(&tx,&id,"manual",Policy::default()).unwrap();tx.commit().unwrap();}
+   c.execute("UPDATE document_versions SET createdAt='2020-01-01T00:00:00.000Z' WHERE id=?1",[&target]).unwrap();
+   let total:i64=c.query_row("SELECT SUM(sizeBytes) FROM document_versions",[],|r|r.get(0)).unwrap();
+   doc["title"]=json!("标题三");write_doc(&c,&doc,false).unwrap();
+   let policy=Policy{per_document:if limit_size{100}else{2},max_age_days:90000,total_bytes:if limit_size{total as u64}else{100000}};
+   {let tx=c.transaction().unwrap();assert!(record_with_protected(&tx,&id,"before_restore",policy,Some(&target)).unwrap());tx.commit().unwrap();}
+   let versions=list(&c,&id).unwrap();assert_eq!(versions.len(),2);assert!(versions.iter().any(|v|v["id"]==target));assert!(versions.iter().any(|v|v["title"]=="标题三"));
+  }
+ }
 
 }

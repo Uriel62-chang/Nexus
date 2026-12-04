@@ -1,0 +1,33 @@
+name: Windows checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npx playwright install chromium
+      - run: npm run test:ui-shell
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-isolation
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-isolation global_policy_applies_to_database_config_and_export_paths -- --ignored
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-isolation startup_initialization_is_fail_closed_and_uses_the_explicit_root -- --ignored
+      - run: npm run build
+      - run: npm run tauri -- build --no-bundle
