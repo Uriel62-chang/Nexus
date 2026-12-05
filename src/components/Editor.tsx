@@ -3,11 +3,13 @@ import { usePreferences, useTranslation, localizeError } from '../i18n'
 import { closeHistory, undo, redo } from 'prosemirror-history'
 import { Selection, TextSelection } from 'prosemirror-state'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
-import { SuggestionMenu, SyntaxHighlightingExtension } from '@blocknote/core/extensions'
+import { SuggestionMenu } from '@blocknote/core/extensions'
+import { syntaxHighlighting } from './syntaxHighlighting'
 import { detectPastedLanguage } from './codeBlock'
 import { installCodeIndentation } from './codeIndentation'
 import { installCodeBoundary } from './codeBoundary'
 import { installEmptyParagraphFocus } from './emptyParagraphFocus'
+import { installLeadingEmptyParagraphBackspace } from './leadingEmptyParagraph'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems, FormattingToolbarController, FormattingToolbar, BasicTextStyleButton, getFormattingToolbarItems, type FormattingToolbarProps } from '@blocknote/react'
@@ -22,8 +24,6 @@ import { makeDoc, isFolder, plainText, type Doc } from '../data/documentModel'
 import { extractReferences, sanitizeReferences } from '../data/references'
 import { download } from '../data/download'
 import { save, addRecoveryCopy } from '../data/repository'
-
-const syntaxHighlighting=SyntaxHighlightingExtension({createHighlighter:async()=>{const {createCodeHighlighter}=await import('./codeHighlighter');return createCodeHighlighter()}})
 
 function NexusFormattingToolbar(props:FormattingToolbarProps){
  const items=getFormattingToolbarItems(props.blockTypeSelectItems)
@@ -69,6 +69,7 @@ export function Editor({doc,documents,onSaved,onRecovered,register,registerDraft
   useEffect(()=>installCodeIndentation(editor),[editor])
   useEffect(()=>installCodeBoundary(editor),[editor])
   useEffect(()=>installEmptyParagraphFocus(editor),[editor])
+  useEffect(()=>installLeadingEmptyParagraphBackspace(editor),[editor])
   useEffect(()=>{const view=editor.prosemirrorView;const onKeyDown=(event:KeyboardEvent)=>{if(event.target instanceof Element && event.target.closest('select,button,input,textarea'))return;if(event.key!=='ArrowDown'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||event.isComposing||view.composing||editor.getExtension(SuggestionMenu)?.shown())return;const selection=view.state.selection;if(!(selection instanceof TextSelection)||!selection.empty||!selection.$head.sameParent(Selection.atEnd(view.state.doc).$head)||!view.endOfTextblock('down'))return;if(!view.dom.querySelector('.bn-trailing-block'))return;const last=editor.document.at(-1);if(!last)return;let finalBlock=last;while(finalBlock.children.length)finalBlock=finalBlock.children[finalBlock.children.length-1];if(editor.getTextCursorPosition().block.id!==finalBlock.id)return;event.preventDefault();event.stopPropagation();editor.transact(tr=>{const [block]=editor.insertBlocks([{type:'paragraph'}],last,'after');editor.setTextCursorPosition(block,'start');tr.scrollIntoView()});view.focus()};view.dom.addEventListener('keydown',onKeyDown,true);return()=>view.dom.removeEventListener('keydown',onKeyDown,true)},[editor])
   const [status,setStatus]=useState<SaveState>('已保存'),[toolbar,setToolbar]=useState<HTMLElement|null>(null),[historyToolbar,setHistoryToolbar]=useState<HTMLElement|null>(null)
   useEffect(()=>{setToolbar(document.getElementById('document-save-status'));setHistoryToolbar(document.getElementById('document-undo-redo'))},[])

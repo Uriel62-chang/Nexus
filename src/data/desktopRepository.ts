@@ -20,6 +20,8 @@ export const save=(id:string,revision:number,body:unknown[],text:string,generati
 export const move=(id:string,parentId:string|null,generation:number=1):Promise<void>=>call('move',{id,parentId,generation})
 export const relocate=(id:string,targetId:string,placement:DropPlacement,generation:number=1):Promise<void>=>call('relocate',{id,targetId,placement,generation})
 export const trash=(id:string,generation:number=1):Promise<void>=>call('trash',{id,generation})
+export const trashMany=(ids:string[],generation:number=1):Promise<void>=>call('trash_many',{ids,generation})
+export const moveMany=(ids:string[],parentId:string|null,generation:number=1):Promise<void>=>call('move_many',{ids,parentId,generation})
 export const restore=(id:string,generation:number=1):Promise<void>=>call('restore',{id,generation})
 export const restoreDocuments=(ids:string[],generation:number=1):Promise<void>=>call('restore_documents',{ids,generation})
 export const purgeDocuments=(ids:string[],generation:number=1):Promise<void>=>call('purge_documents',{ids,generation})

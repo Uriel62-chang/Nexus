@@ -1,5 +1,82 @@
 import { test, expect } from '@playwright/test'
 
+test('library menu enters and exits checkbox selection mode',async({page})=>{
+ await page.goto('/');await page.locator('.tree-title').getByText('欢迎使用 Nexus',{exact:true}).click();await expect(page.getByLabel('文档标题')).toHaveValue('欢迎使用 Nexus')
+ await page.getByRole('button',{name:'知识库操作'}).click();const menu=page.getByRole('menu',{name:'知识库操作'});await expect(menu.getByRole('menuitem',{name:'展开',exact:true})).toBeVisible();await expect(menu.getByRole('menuitem',{name:'折叠',exact:true})).toBeVisible();await menu.getByRole('menuitem',{name:'多选'}).click()
+ const toolbar=page.getByRole('toolbar',{name:'已选项目'});await expect(toolbar).toContainText('已选 0 项');await expect(page.getByRole('button',{name:'知识库操作'})).toHaveCount(0);await expect(toolbar.getByRole('button',{name:'移动'})).toBeDisabled();await expect(toolbar.getByRole('button',{name:'删除'})).toBeDisabled()
+ const parent=page.getByRole('checkbox',{name:'选择 交通工程'}),child=page.getByRole('checkbox',{name:'选择 交通流理论'}),sibling=page.getByRole('checkbox',{name:'选择 路网拓扑与最短路径'}),row=page.locator('.tree-row').filter({has:parent});await row.getByRole('button',{name:'折叠'}).click();await parent.check();await expect(toolbar).toContainText('已选 3 项');await row.getByRole('button',{name:'展开'}).click();await expect(child).toBeChecked();await expect(sibling).toBeChecked();await expect(page.getByLabel('文档标题')).toHaveValue('欢迎使用 Nexus')
+ await page.locator('.tree-title').getByText('交通流理论',{exact:true}).click();await expect(child).not.toBeChecked();await expect(parent).not.toBeChecked();await expect(parent).toHaveJSProperty('indeterminate',true);await expect(sibling).toBeChecked();await expect(toolbar).toContainText('已选 1 项');await toolbar.getByRole('button',{name:'退出多选模式'}).click();await expect(toolbar).toHaveCount(0);await expect(parent).toHaveCount(0);await expect(page.getByRole('button',{name:'知识库操作'})).toBeVisible();await expect(page.getByLabel('文档标题')).toHaveValue('欢迎使用 Nexus')
+})
+
+test('select all includes collapsed descendants and supports mixed selection',async({page},testInfo)=>{
+ await page.goto('/');await page.getByRole('button',{name:'知识库操作'}).click();await page.getByRole('menu',{name:'知识库操作'}).getByRole('menuitem',{name:'多选'}).click()
+ const toolbar=page.getByRole('toolbar',{name:'已选项目'}),all=page.getByRole('checkbox',{name:'全选知识库项目'}),parent=page.getByRole('checkbox',{name:'选择 交通工程'}),row=page.locator('.tree-row').filter({has:parent})
+ await row.getByRole('button',{name:'折叠'}).click();await all.check();await expect(toolbar).toContainText('已选 8 项');await row.getByRole('button',{name:'展开'}).click();const child=page.getByRole('checkbox',{name:'选择 交通流理论'});await expect(child).toBeChecked()
+ await child.uncheck();await expect(parent).toHaveJSProperty('indeterminate',true);await expect(all).toHaveJSProperty('indeterminate',true);await expect(toolbar).toContainText('已选 6 项')
+ await page.getByText('选择规则',{exact:true}).click();await expect(page.getByText('全选包含知识库中所有未删除的文档和目录', {exact:false})).toBeVisible();await page.screenshot({path:testInfo.outputPath('multiple-selection.png')})
+ await all.click();await expect(toolbar).toContainText('已选 8 项');await all.uncheck();await expect(toolbar).toContainText('已选 0 项');await expect(toolbar.getByRole('button',{name:'移动'})).toBeDisabled()
+})
+
+test('selection mode supports row clicks, dark theme and state cleanup',async({page},testInfo)=>{
+ await page.goto('/');await page.evaluate(async()=>{const repo=await import('/src/data/testRepository.ts');await repo.setSetting('theme','dark',1)});await page.reload();await page.getByRole('button',{name:'知识库操作'}).click();await page.getByRole('menu',{name:'知识库操作'}).getByRole('menuitem',{name:'多选'}).click()
+ const toolbar=page.getByRole('toolbar',{name:'已选项目'}),checkbox=page.getByRole('checkbox',{name:'选择 欢迎使用 Nexus'}),row=page.locator('.tree-row').filter({has:checkbox});await expect(toolbar).toContainText('多选模式');await expect(toolbar.getByRole('button',{name:'移动'})).toBeDisabled()
+ await row.click({position:{x:190,y:15}});await expect(checkbox).toBeChecked();await expect(toolbar).toContainText('已选 1 项');await expect(row).toHaveClass(/multi-selected/);await row.hover();await expect(row.locator('.tree-menu-trigger')).toBeHidden();await expect(row.locator('.tree-add-trigger')).toBeHidden();await expect(toolbar).toHaveCSS('background-color','rgb(43, 58, 72)');await page.screenshot({path:testInfo.outputPath('multiple-selection-dark.png')})
+ await toolbar.getByRole('button',{name:'退出多选模式'}).click();await page.getByRole('button',{name:'知识库操作'}).click();await page.getByRole('menu',{name:'知识库操作'}).getByRole('menuitem',{name:'多选'}).click();await expect(toolbar).toContainText('已选 0 项');await expect(checkbox).not.toBeChecked()
+})
+
+test('multi-select moves mixed tree nodes atomically and preserves descendants',async({page})=>{
+ await page.goto('/')
+ const traffic=page.locator('.tree-title').getByText('交通工程',{exact:true}),flow=page.locator('.tree-title').getByText('交通流理论',{exact:true})
+ await traffic.click({modifiers:['Control']});await expect(flow).toBeVisible()
+ const bar=page.getByRole('toolbar',{name:'已选项目'});await expect(bar).toContainText('已选 3 项');await bar.getByRole('button',{name:'移动'}).click()
+ const dialog=page.getByRole('dialog',{name:'移动所选项目'});await expect(dialog.locator('label').filter({hasText:'交通流理论'}).locator('input')).toBeDisabled();await dialog.locator('label').filter({hasText:'个人工作台'}).locator('input').check();await dialog.getByRole('button',{name:'确认'}).click();await expect(dialog).toHaveCount(0);await expect(bar).toHaveCount(0)
+ const result=await page.evaluate(async()=>{const repo=await import('/src/data/testRepository.ts');const docs=await repo.listDocuments();return Object.fromEntries(docs.filter(d=>['交通工程','交通流理论','个人工作台'].includes(d.title)).map(d=>[d.title,{id:d.id,parentId:d.parentId}]))});expect(result['交通工程'].parentId).toBe(result['个人工作台'].id);expect(result['交通流理论'].parentId).toBe(result['交通工程'].id)
+})
+
+test('deselecting a child prevents its parent from being included in a batch move',async({page})=>{
+ await page.goto('/');await page.getByRole('button',{name:'知识库操作'}).click();await page.getByRole('menu',{name:'知识库操作'}).getByRole('menuitem',{name:'多选'}).click();await page.getByRole('checkbox',{name:'选择 交通工程'}).check();await page.getByRole('checkbox',{name:'选择 交通流理论'}).uncheck()
+ const toolbar=page.getByRole('toolbar',{name:'已选项目'});await expect(toolbar).toContainText('已选 1 项');await toolbar.getByRole('button',{name:'移动'}).click();const dialog=page.getByRole('dialog',{name:'移动所选项目'});await dialog.locator('label').filter({hasText:'个人工作台'}).locator('input').check();await dialog.getByRole('button',{name:'确认'}).click();await expect(dialog).toHaveCount(0)
+ const result=await page.evaluate(async()=>{const repo=await import('/src/data/testRepository.ts');const docs=await repo.listDocuments();return Object.fromEntries(docs.filter(d=>['交通工程','交通流理论','路网拓扑与最短路径','个人工作台'].includes(d.title)).map(d=>[d.title,{id:d.id,parentId:d.parentId}]))});expect(result['交通工程'].parentId).toBeNull();expect(result['交通流理论'].parentId).toBe(result['交通工程'].id);expect(result['路网拓扑与最短路径'].parentId).toBe(result['个人工作台'].id)
+})
+
+test('multi-select range deletes independent subtrees with separate restore batches',async({page})=>{
+ await page.goto('/')
+ const welcome=page.locator('.tree-title').getByText('欢迎使用 Nexus',{exact:true}),traffic=page.locator('.tree-title').getByText('交通工程',{exact:true}),flow=page.locator('.tree-title').getByText('交通流理论',{exact:true})
+ await welcome.click();await flow.click({modifiers:['Shift']});const bar=page.getByRole('toolbar',{name:'已选项目'});await expect(bar).toContainText('已选 4 项');await bar.getByRole('button',{name:'删除'}).click();const confirm=page.getByRole('dialog',{name:'确认操作'});await expect(confirm).toContainText('选中的 4 项');await confirm.getByRole('button',{name:'确定'}).click();await expect(bar).toHaveCount(0);await expect(traffic).toHaveCount(0)
+ const result=await page.evaluate(async()=>{const repo=await import('/src/data/testRepository.ts');const docs=await repo.listDocuments();return Object.fromEntries(docs.filter(d=>['欢迎使用 Nexus','交通工程','交通流理论'].includes(d.title)).map(d=>[d.title,{deleted:d.deletedAt,batch:d.deletionBatch}]))});expect(result['交通工程'].deleted).toBeTruthy();expect(result['交通流理论'].batch).toBe(result['交通工程'].batch);expect(result['欢迎使用 Nexus'].batch).not.toBe(result['交通工程'].batch)
+})
+
+for(const position of ['blank','heading'] as const){
+ test(`Backspace removes a leading blank before a heading from the ${position} without changing its type`,async({page})=>{
+  await page.goto('/')
+  await page.evaluate(async()=>{const repo=await import('/src/data/testRepository.ts');const id='00000000-0000-4000-8000-000000000001';const doc=await repo.getDocument(id);if(!doc)throw Error('Missing fixture');await repo.save(id,doc.revision,[{type:'paragraph',content:[]},{type:'heading',props:{level:2},content:'保留标题'},{type:'paragraph',content:'后续正文'}],'保留标题 后续正文',1)})
+  await page.reload();await page.locator('.tree-title').getByText('欢迎使用 Nexus',{exact:true}).click()
+  const editor=page.locator('.bn-editor[contenteditable="true"]'),blocks=editor.locator('[data-node-type="blockOuter"]')
+  const blank=editor.locator('[data-content-type="paragraph"]').first(),heading=editor.locator('[data-content-type="heading"]').first()
+  await expect(heading).toContainText('保留标题')
+  await (position==='blank'?blank:heading).click();await page.keyboard.press('Home');await page.keyboard.press('Backspace')
+  await expect(editor.locator('[data-content-type="heading"]')).toContainText('保留标题')
+  await expect(blocks.first()).toContainText('保留标题')
+  await expect(editor).toContainText('后续正文')
+  await page.keyboard.press('Control+z');await expect(blocks.first().locator('[data-content-type="paragraph"]')).toHaveCount(1)
+  await expect(editor.locator('[data-content-type="heading"]')).toContainText('保留标题')
+ })
+}
+
+test('document outline distinguishes outgoing references from incoming links',async({page})=>{
+ await page.goto('/')
+ await page.getByRole('button',{name:'路网拓扑与最短路径',exact:true}).click()
+ const outgoing=page.getByRole('region',{name:'引用',exact:true}),incoming=page.getByRole('region',{name:'被引用',exact:true})
+ await expect(outgoing.getByRole('button',{name:'交通流理论'})).toBeVisible()
+ await expect(outgoing.getByRole('button',{name:'实验记录模板'})).toBeVisible()
+ await expect(incoming.getByRole('button',{name:'交通流理论'})).toBeVisible()
+ await expect(incoming.getByRole('button',{name:'实验记录模板'})).toHaveCount(0)
+ await outgoing.getByRole('button',{name:'实验记录模板'}).click()
+ await expect(page.getByLabel('文档标题')).toHaveValue('实验记录模板')
+ await expect(outgoing).toContainText('暂无引用')
+ await expect(incoming.getByRole('button',{name:'路网拓扑与最短路径'})).toBeVisible()
+})
+
 test('isolated UI shell edits and resets disposable data',async({page})=>{
  const loaded:string[]=[];page.on('request',request=>{if(request.url().includes('/src/data/db.ts')||request.url().includes('/src/data/browserRepository'))loaded.push(request.url())})
  await page.goto('/');await expect(page.getByRole('button',{name:'工作台',exact:true})).toBeVisible();await expect(page.locator('.tree-title').getByText('交通工程',{exact:true})).toBeVisible()
@@ -16,6 +93,24 @@ test('test adapter records, previews and restores history without IndexedDB',asy
 
 test('history panel previews content and restores after confirmation',async({page})=>{
  await page.goto('/tests/ui-history.html');const dialog=page.getByRole('dialog',{name:'历史版本'});await expect(dialog).toBeVisible();await dialog.locator('.history-version').first().click();await expect(dialog.locator('.history-preview')).toContainText('开始使用');await dialog.getByRole('button',{name:'恢复此版本'}).click();const confirm=page.getByRole('dialog',{name:'确认操作'});await expect(confirm).toContainText('历史记录会保留');await expect(confirm).toContainText('若保存失败，恢复仍会继续并提示');await expect(confirm).toContainText('手动保存');const confirmation=await confirm.locator('#nexus-dialog-message').textContent();expect(confirmation).toContain('\n');expect(confirmation).not.toContain('\\n');await confirm.getByRole('button',{name:'确定'}).click();await expect(dialog).toHaveCount(0);await expect(page.getByRole('status')).toContainText('开始使用')
+})
+
+test('history preview highlights code in both themes without changing saved content',async({page})=>{
+ const colors:string[]=[]
+ for(const theme of ['light','dark']){
+  await page.goto(`/tests/ui-history.html?code=1${theme==='dark'?'&dark=1':''}`)
+  const dialog=page.getByRole('dialog',{name:'历史版本'})
+  await dialog.locator('.history-version').first().click()
+  const blocks=dialog.locator('[data-content-type="codeBlock"]')
+  await expect(blocks).toHaveCount(3)
+  await expect(blocks.nth(0).locator('.shiki').first()).toBeVisible()
+  await expect(blocks.nth(1).locator('.shiki').first()).toBeVisible()
+  await expect(blocks.nth(2).locator('.shiki')).toHaveCount(0)
+  await expect(blocks.nth(0).locator('code')).toHaveText('int main() { return 42; }')
+  await expect(dialog.locator('.bn-editor')).toHaveAttribute('contenteditable','false')
+  colors.push(await blocks.nth(0).locator('.shiki').first().evaluate(el=>getComputedStyle(el).color))
+ }
+ expect(colors[0]).not.toBe(colors[1])
 })
 
 test('history panel reports a concurrent restore conflict',async({page})=>{

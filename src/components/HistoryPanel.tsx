@@ -3,6 +3,7 @@ import { useCreateBlockNote } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import { zh, en } from '@blocknote/core/locales'
 import { editorSchema } from './referenceSchema'
+import { syntaxHighlighting } from './syntaxHighlighting'
 import { useDialogs } from './DialogProvider'
 import { usePreferences } from '../i18n'
 import type { HistoryMeta, HistoryPreview } from '../data/historyModel'
@@ -11,7 +12,7 @@ import './HistoryPanel.css'
 
 function Preview({value}:{value:HistoryPreview}){
  const {language,theme}=usePreferences()
- const editor=useCreateBlockNote({schema:editorSchema,dictionary:language==='en'?en:zh,initialContent:value.body.length?value.body as never:undefined})
+ const editor=useCreateBlockNote({schema:editorSchema,dictionary:language==='en'?en:zh,extensions:[syntaxHighlighting],initialContent:value.body.length?value.body as never:undefined})
  return <BlockNoteView editor={editor} theme={theme} editable={false}/>
 }
 export function HistoryPanel({documentId,documentTitle,loadVersions,loadVersion,saveVersion,restoreVersion,onClose}:{documentId:string;documentTitle:string;loadVersions:()=>Promise<HistoryMeta[]>;loadVersion:(id:string)=>Promise<HistoryPreview>;saveVersion:()=>Promise<boolean>;restoreVersion:(id:string)=>Promise<void>;onClose:()=>void}){
