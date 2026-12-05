@@ -255,6 +255,51 @@
 [data-theme=dark] .settings-data .backup-card{background:#202c38;border-color:#3c4c5c}[data-theme=dark] .backup-card-copy strong,[data-theme=dark] .backup-section h3{color:#d9e6ef}[data-theme=dark] .backup-card-status{color:#a1c5b5}[data-theme=dark] .backup-card-status.is-due{color:#e3c58f}[data-theme=dark] .backup-card-status.is-failed{color:#efaeb1}[data-theme=dark] .backup-advanced,[data-theme=dark] .backup-advanced-body{border-color:#3c4c5c}[data-theme=dark] .backup-advanced summary{color:#c5d6e3}
 @media(max-width:700px){.document-toolbar{padding:0 12px;gap:6px}.document-toolbar-right{gap:4px}.document-view-group{padding-left:4px}.settings-data .backup-card{align-items:flex-start;flex-direction:column}}
 
+/* Data management groups */
+.shell .settings-panel .settings-general{border-bottom:0;padding-bottom:8px}
+.settings-general .settings-general-subheading{margin:0 0 9px;color:#687380;font-size:13px;font-weight:500}
+.settings-general-card{overflow:hidden;border:1px solid #dce4ea;border-radius:8px;background:#fff}
+.settings-general-card .settings-row{min-height:74px;padding:16px;box-sizing:border-box}
+.settings-general-card .settings-row+.settings-row{border-top:1px solid #e8edf1}
+.settings-general-label,.settings-general-hint{display:block}
+.settings-general-label{color:#334155;font-size:14px;font-weight:600}
+.settings-general-hint{margin-top:4px;color:#8493a1;font-size:13px;line-height:1.5}
+.settings-general-card .settings-row select{width:150px;flex:none}
+.settings-general-card select:focus-visible{outline:2px solid #6a9dc1;outline-offset:2px}
+[data-theme=dark] .settings-general .settings-general-subheading,[data-theme=dark] .settings-general-hint{color:#a4b2c1}
+[data-theme=dark] .settings-general-card{background:#202834;border-color:#3b4959}
+[data-theme=dark] .settings-general-card .settings-row+.settings-row{border-color:#354151}
+[data-theme=dark] .settings-general-label{color:#e6ebf1}
+.settings-data .settings-data-intro{margin:0;color:#71808e;font-size:13px;line-height:1.5}
+.settings-data .settings-subheading{padding:22px 0 9px;border:0;font-size:13px;font-weight:500}
+.settings-data .data-group{overflow:hidden;border:1px solid #dce4ea;border-radius:8px;background:#fff}
+.settings-data .settings-database{padding:16px;border-bottom:1px solid #e8edf1}
+.settings-data .settings-path{margin-top:12px;padding:10px 0;background:transparent}
+.settings-path-text{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.settings-path-name,.settings-path-directory{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-path-name{color:#334155;font-size:13px;font-weight:500}
+.settings-path-directory{color:#8493a1;font-size:12px}
+.settings-data .data-group .settings-data-row{min-height:64px;padding:15px 16px;border:0}
+.settings-data .settings-data-label{font-weight:600}
+.settings-data .backup-card{padding:16px;border:0;border-bottom:1px solid #e8edf1;border-radius:0;background:#f2f6f9}
+.backup-card-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.backup-card-status{font-size:12px}
+.settings-data .backup-card .backup-primary{min-height:36px}
+.settings-data .data-rescue-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:16px;padding:15px 16px;border:0;border-top:1px solid #e8edf1;border-radius:0;background:transparent;color:inherit;text-align:left;font:inherit}
+.settings-data .data-rescue-row:hover{background:#f4f7f9}
+.data-rescue-arrow{color:#8192a0;font-size:22px;line-height:1}
+.settings-data .data-group button:focus-visible,.settings-data .data-group select:focus-visible{outline:2px solid #6a9dc1;outline-offset:2px}
+[data-theme=dark] .settings-data .settings-data-intro{color:#a4b2c1}
+[data-theme=dark] .settings-data .data-group{background:#202834;border-color:#3b4959}
+[data-theme=dark] .settings-data .settings-database,[data-theme=dark] .settings-data .backup-card,[data-theme=dark] .settings-data .data-rescue-row{border-color:#354151}
+[data-theme=dark] .settings-data .settings-path{background:transparent}
+[data-theme=dark] .settings-path-name{color:#e6ebf1}
+[data-theme=dark] .settings-path-directory{color:#a4b2c1}
+[data-theme=dark] .settings-data .backup-card{background:#293b4a}
+[data-theme=dark] .settings-data .data-rescue-row{background:transparent;color:#e6ebf1}
+[data-theme=dark] .settings-data .data-rescue-row:hover{background:#304052}
+@media(max-width:700px){.settings-data .data-group .settings-data-row{gap:12px}.settings-data .backup-card{gap:12px}.settings-data .data-rescue-row{gap:12px}}
+
 /* Keep app dialogs above graph controls and detail panels. */
 .overlay{z-index:1200}
 
