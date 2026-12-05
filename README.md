@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/nexus-light.png" alt="Nexus 图标" width="88" />
+  <img src="src-tauri/icons/nexus-light/icon.png" alt="Nexus 图标" width="88" />
   <h1>Nexus</h1>
   <p><strong>把文档、文献与想法，组织在同一个本地工作空间。</strong></p>
   <p>
